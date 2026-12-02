@@ -1821,6 +1821,51 @@ def test_pi_forwards_extra_args(monkeypatch, tmp_path: Path):
     ]
 
 
+def test_pi_launch_registers_decisions_alongside_chat(monkeypatch, tmp_path):
+    _with_fake_credential(monkeypatch)
+    models_path = tmp_path / "models.json"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path))
+    monkeypatch.setattr(launch_mod, "find_pi_executable", lambda: "/usr/local/bin/pi")
+    classifier = {
+        "id": "test/classifier",
+        "modality": "decisions",
+        "context_tokens": 16384,
+        "pricing": {"input_per_million_usd": 0.1, "output_per_million_usd": 0},
+        "capabilities": {"image_input": {"supported": True}},
+    }
+
+    def discover(base_url, key, modalities):
+        assert modalities == ("text_generation", "decisions")
+        return [*_FAKE_PI_MODEL_ENTRIES, classifier]
+
+    calls = []
+    monkeypatch.setattr(launch_mod, "fetch_sference_model_entries", discover)
+    monkeypatch.setattr(
+        launch_mod, "_exec", lambda binary, args, env: calls.append((args, env))
+    )
+    result = runner.invoke(cli_main.app, ["launch", "pi", "--", "/work"])
+    assert result.exit_code == 0
+    args, env = calls[0]
+    assert Path(args[args.index("--extension") + 1]).is_file()
+    assert args[-1] == "/work"
+    catalog = json.loads(env["SFERENCE_PI_MODEL_CATALOG"])
+    assert catalog["baseUrl"] == "https://api.sference.com/v1"
+    assert "sk_fake_for_tests" not in env["SFERENCE_PI_MODEL_CATALOG"]
+    chat = json.loads(models_path.read_text())["providers"]["sference"]["models"]
+    assert catalog["models"][:-1] == chat
+    assert {m["id"] for m in chat} == {e["id"] for e in _FAKE_PI_MODEL_ENTRIES}
+    assert catalog["models"][-1] == {
+        "id": "test/classifier",
+        "name": "test/classifier",
+        "type": "classifier",
+        "api": "typesafe-system-one",
+        "input": ["text", "image"],
+        "contextWindow": 16384,
+        "cost": {"input": 0.1, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "compat": {"imageInput": "images", "sendImageOptInHeader": False},
+    }
+
+
 def test_pi_missing_binary_exits(monkeypatch):
     _with_fake_credential(monkeypatch)
     monkeypatch.setattr("sference_cli.launch.find_pi_executable", lambda: None)
@@ -2698,7 +2743,12 @@ def test_fetch_sference_model_entries_strips_v1_suffix(monkeypatch):
 
         def read(self):
             return json.dumps(
-                {"data": [{"id": "m", "modality": "text_generation"}]}
+                {
+                    "data": [
+                        {"id": "m", "modality": "text_generation"},
+                        {"id": "d", "modality": "decisions"},
+                    ]
+                }
             ).encode()
 
     def fake_urlopen(req, timeout=0):

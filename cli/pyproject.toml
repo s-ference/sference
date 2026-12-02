@@ -1,6 +1,6 @@
 [project]
 name = "sference-cli"
-version = "0.5.1"
+version = "0.6.0"
 description = "sference command-line interface"
 readme = "README.md"
 requires-python = ">=3.11"

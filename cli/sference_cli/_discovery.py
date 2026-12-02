@@ -52,8 +52,10 @@ def is_retired(item: dict[str, Any], today: date | None = None) -> bool:
         return False
 
 
-def fetch_sference_model_entries(base_url: str, api_key: str) -> list[dict[str, Any]]:
-    """Pull the live, non-retired text-generation entries from GET {base_url}/v1/models.
+def fetch_sference_model_entries(
+    base_url: str, api_key: str, modalities: tuple[str, ...] = ("text_generation",)
+) -> list[dict[str, Any]]:
+    """Pull the live, non-retired entries of the requested modalities from GET {base_url}/v1/models.
 
     ``base_url`` may be the API origin (``launch claude``) or already end in
     ``/v1`` (the OpenAI-compatible base the other launchers pass); both resolve
@@ -73,7 +75,7 @@ def fetch_sference_model_entries(base_url: str, api_key: str) -> list[dict[str, 
         for item in payload.get("data", [])
         if isinstance(item, dict)
         and item.get("id")
-        and item.get("modality", "text_generation") == "text_generation"
+        and item.get("modality", "text_generation") in modalities
         and not is_retired(item)
     ]
 

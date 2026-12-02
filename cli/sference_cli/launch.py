@@ -220,7 +220,11 @@ def launch_claude_code(
 
 
 def _pi_models_json_path() -> Path:
-    return Path.home() / ".pi" / "agent" / "models.json"
+    agent_dir = os.environ.get("PI_CODING_AGENT_DIR")
+    directory = (
+        Path(agent_dir).expanduser() if agent_dir else Path.home() / ".pi" / "agent"
+    )
+    return directory / "models.json"
 
 
 def _pi_model_config(entry: dict) -> dict:
@@ -244,16 +248,13 @@ def _pi_model_config(entry: dict) -> dict:
     passes the requested level through verbatim for unmapped levels.
     """
     caps = entry.get("capabilities") or {}
-    thinking = bool((caps.get("thinking") or {}).get("supported", False))
     image_in = bool((caps.get("image_input") or {}).get("supported", False))
     pricing = entry.get("pricing") or {}
     context_tokens = entry.get("context_tokens")
     context_window = context_tokens if context_tokens is not None else 128000
-    max_tokens = min(context_tokens if context_tokens is not None else 8192, 16384)
     config = {
         "id": entry["id"],
         "name": entry.get("display_name") or entry["id"],
-        "reasoning": thinking,
         "input": ["text", "image"] if image_in else ["text"],
         "cost": {
             "input": pricing.get("input_per_million_usd") or 0,
@@ -262,9 +263,19 @@ def _pi_model_config(entry: dict) -> dict:
             "cacheWrite": 0,
         },
         "contextWindow": context_window,
-        "maxTokens": max_tokens,
     }
-    if thinking:
+    if entry.get("modality") == "decisions":
+        return {
+            **config,
+            "type": "classifier",
+            "api": "typesafe-system-one",
+            "compat": {"imageInput": "images", "sendImageOptInHeader": False},
+        }
+    config["maxTokens"] = min(
+        context_tokens if context_tokens is not None else 8192, 16384
+    )
+    config["reasoning"] = bool((caps.get("thinking") or {}).get("supported", False))
+    if config["reasoning"]:
         # Expose only xhigh (the top Sference-supported effort). max is
         # unsupported on the API (400), so omitting it lets pi clamp a ``max``
         # selection down to xhigh instead of sending an effort that errors.
@@ -273,24 +284,11 @@ def _pi_model_config(entry: dict) -> dict:
 
 
 def _build_pi_models(*, base_url: str, api_key: str, model: str) -> list[dict]:
-    """Build the pi model config list for the sference provider.
-
-    Fetches the live catalog (GET {base_url}/models) and maps every
-    text-generation entry to a pi ProviderModelConfig with reasoning/input/
-    cost/context metadata, so all Sference-provided models appear in pi's ``/model`` picker — not just the one
-    passed to ``--model``.
-
-    The picker always mirrors the live catalog exactly: the list is rebuilt on
-    every run, so a model that was removed/deprecated from the catalog is
-    dropped rather than accumulated forever, and no model is injected that
-    isn't currently available from Sference. ``--model`` only selects the
-    active model for the launch; it is never added to the picker when absent
-    from a reachable catalog. The only exception is an unreachable catalog
-    (offline): we can't show what we can't fetch, so we register just ``model``
-    as a bare fallback so ``launch pi`` still works.
-    """
+    """Discover chat models and classifiers together. Offline, keep the selected chat fallback."""
     try:
-        entries = fetch_sference_model_entries(base_url, api_key)
+        entries = fetch_sference_model_entries(
+            base_url, api_key, ("text_generation", "decisions")
+        )
     except Exception:  # noqa: BLE001 - catalog is optional; fall back
         typer.echo(
             f"note: could not fetch model catalog from {base_url}/models; "
@@ -363,11 +361,22 @@ def launch_pi(
         raise typer.Exit(code=1)
 
     models = _build_pi_models(base_url=base_url, api_key=api_key, model=model)
+    chat_models = [entry for entry in models if entry.get("type") != "classifier"]
     models_json = _write_pi_models_json(
-        base_url=base_url, api_key=api_key, models=models
+        base_url=base_url, api_key=api_key, models=chat_models
     )
     env = os.environ.copy()
-    # Pi reads providers from ~/.pi/agent/models.json; no env vars needed.
+    extension_args: list[str] = []
+    if len(chat_models) != len(models):
+        # models.json only registers chat. Pi's extension API replaces a provider's
+        # model list, so pass both kinds. Credentials stay in the existing config.
+        env["SFERENCE_PI_MODEL_CATALOG"] = json.dumps(
+            {"baseUrl": base_url, "models": models}
+        )
+        extension_args = [
+            "--extension",
+            str(Path(__file__).with_name("pi-decisions.ts")),
+        ]
     # `--models sference/**` scopes the /model picker (and Ctrl+P cycling) to the
     # Sference provider only, so built-in / other configured providers are hidden
     # by default instead of cluttering the picker. Using `**` (globstar) is
@@ -383,6 +392,7 @@ def launch_pi(
         model,
         "--models",
         "sference/**",
+        *extension_args,
         *pi_args,
     ]
 
