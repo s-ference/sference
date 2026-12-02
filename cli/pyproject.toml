@@ -40,6 +40,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sference_cli"]
+# The pi extension's unit tests run from the repo (node --test), not the wheel.
+exclude = ["sference_cli/pi_extension/test"]
 
 [tool.hatch.build.targets.sdist]
 include = ["sference_cli", "README.md"]

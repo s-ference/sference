@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -59,6 +61,13 @@ def _launcher_credential() -> str:
     if api_key is None:
         raise typer.Exit(code=1)
     return api_key
+
+
+def _optional_launcher_credential() -> str | None:
+    """This CLI's credential, if any. For tools that can also sign in on their own."""
+    from sference_cli.main import _read_token
+
+    return _read_token()
 
 
 def _forwarded_args(ctx: typer.Context) -> list[str]:
@@ -219,133 +228,128 @@ def launch_claude_code(
     _exec(claude_bin, cmd, env)
 
 
-def _pi_models_json_path() -> Path:
+# The pi extension ships inside this package and is copied into pi's
+# auto-discovered extensions directory, so plain `pi` keeps working (and stays
+# on the version this CLI installed) after the launcher exits.
+PI_EXTENSION_SOURCE = Path(__file__).with_name("pi_extension")
+PI_EXTENSION_NAME = "sference"
+# Holds the digest of the installed files. Without it the directory is the
+# user's own and the launcher leaves it alone.
+PI_EXTENSION_MARKER = ".sference-cli-managed"
+# Development files that pi does not load.
+_PI_EXTENSION_SKIP = {"test", "tsconfig.json", "node_modules", "__pycache__"}
+
+
+def _pi_agent_dir() -> Path:
     agent_dir = os.environ.get("PI_CODING_AGENT_DIR")
-    directory = (
-        Path(agent_dir).expanduser() if agent_dir else Path.home() / ".pi" / "agent"
-    )
-    return directory / "models.json"
+    return Path(agent_dir).expanduser() if agent_dir else Path.home() / ".pi" / "agent"
 
 
-def _pi_model_config(entry: dict) -> dict:
-    """Map a ``GET /v1/models`` entry to a pi ProviderModelConfig.
+def _pi_models_json_path() -> Path:
+    return _pi_agent_dir() / "models.json"
 
-    The Sference provider uses pi's ``openai-responses`` API, so reasoning is
-    driven by pi's native ``reasoning.effort`` field — the Sference
-    ``/v1/responses`` endpoint accepts it directly and translates it to the
-    worker's ``enable_thinking`` / ``reasoning_effort``. No per-model
-    chat-completions ``thinkingFormat`` compat is needed (that was an
-    ``openai-completions`` concern; the Responses API has one native reasoning
-    knob). Reasoning/input come from ``capabilities``, cost from ``pricing``;
-    ``maxTokens`` is clamped to 16384 (pi's default cap).
 
-    Reasoning-capable models get a ``thinkingLevelMap`` exposing ``xhigh`` only
-    (Sference's ``/v1/responses`` accepts effort in ``(minimal,low,medium,high,
-    xhigh)`` and 400s on ``max``). ``max`` is deliberately omitted from the map
-    so a ``max`` selection clamps down to ``xhigh`` (pi's
-    ``clampThinkingLevel`` walks down to the nearest supported level) instead of
-    sending an effort the API rejects. ``high`` and below need no map entry — pi
-    passes the requested level through verbatim for unmapped levels.
+def _pi_extension_dir() -> Path:
+    return _pi_agent_dir() / "extensions" / PI_EXTENSION_NAME
+
+
+def _pi_extension_files() -> list[Path]:
+    """Bundled extension files pi loads, relative to the bundle root, sorted."""
+    files = []
+    for path in PI_EXTENSION_SOURCE.rglob("*"):
+        rel = path.relative_to(PI_EXTENSION_SOURCE)
+        if path.is_file() and not _PI_EXTENSION_SKIP.intersection(rel.parts):
+            files.append(rel)
+    return sorted(files)
+
+
+def _pi_extension_digest() -> str:
+    digest = hashlib.sha256()
+    for rel in _pi_extension_files():
+        digest.update(rel.as_posix().encode() + b"\0")
+        digest.update((PI_EXTENSION_SOURCE / rel).read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def install_pi_extension() -> str:
+    """Install or update the bundled extension; return what happened.
+
+    ``installed``/``updated``/``current``, or ``unmanaged`` when the directory
+    exists without our marker (the user's own extension, left untouched).
+    The new copy is built beside the target and swapped in, so a pi starting
+    concurrently never loads a half-copied extension.
     """
-    caps = entry.get("capabilities") or {}
-    image_in = bool((caps.get("image_input") or {}).get("supported", False))
-    pricing = entry.get("pricing") or {}
-    context_tokens = entry.get("context_tokens")
-    context_window = context_tokens if context_tokens is not None else 128000
-    config = {
-        "id": entry["id"],
-        "name": entry.get("display_name") or entry["id"],
-        "input": ["text", "image"] if image_in else ["text"],
-        "cost": {
-            "input": pricing.get("input_per_million_usd") or 0,
-            "output": pricing.get("output_per_million_usd") or 0,
-            "cacheRead": pricing.get("cached_input_per_million_usd") or 0,
-            "cacheWrite": 0,
-        },
-        "contextWindow": context_window,
-    }
-    if entry.get("modality") == "decisions":
-        return {
-            **config,
-            "type": "classifier",
-            "api": "typesafe-system-one",
-            "compat": {"imageInput": "images", "sendImageOptInHeader": False},
-        }
-    config["maxTokens"] = min(
-        context_tokens if context_tokens is not None else 8192, 16384
-    )
-    config["reasoning"] = bool((caps.get("thinking") or {}).get("supported", False))
-    if config["reasoning"]:
-        # Expose only xhigh (the top Sference-supported effort). max is
-        # unsupported on the API (400), so omitting it lets pi clamp a ``max``
-        # selection down to xhigh instead of sending an effort that errors.
-        config["thinkingLevelMap"] = {"xhigh": "xhigh"}
-    return config
+    target = _pi_extension_dir()
+    marker = target / PI_EXTENSION_MARKER
+    if target.exists() and not marker.is_file():
+        return "unmanaged"
+    digest = _pi_extension_digest()
+    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest:
+        return "current"
 
-
-def _build_pi_models(*, base_url: str, api_key: str, model: str) -> list[dict]:
-    """Discover chat models and classifiers together. Offline, keep the selected chat fallback."""
+    # Staged outside extensions/ so pi's discovery never sees the partial copy.
+    _pi_agent_dir().mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".sference-extension-", dir=_pi_agent_dir()))
     try:
-        entries = fetch_sference_model_entries(
-            base_url, api_key, ("text_generation", "decisions")
-        )
-    except Exception:  # noqa: BLE001 - catalog is optional; fall back
-        typer.echo(
-            f"note: could not fetch model catalog from {base_url}/models; "
-            f"registered only --model {model}. The /model picker will show just "
-            "this model.",
-            err=True,
-        )
-        entries = []
-        fetched = False
-    else:
-        fetched = True
-    configs = [_pi_model_config(entry) for entry in entries]
-    if not fetched and model not in {c["id"] for c in configs}:
-        configs.append({"id": model, "name": model})
-    return configs
+        for rel in _pi_extension_files():
+            dest = staging / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(PI_EXTENSION_SOURCE / rel, dest)
+        (staging / PI_EXTENSION_MARKER).write_text(digest + "\n", encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        existed = target.exists()
+        if existed:
+            retired = staging.with_name(staging.name + "-old")
+            target.rename(retired)
+            staging.rename(target)
+            shutil.rmtree(retired, ignore_errors=True)
+        else:
+            staging.rename(target)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return "updated" if existed else "installed"
 
 
-def _write_pi_models_json(*, base_url: str, api_key: str, models: list[dict]) -> Path:
-    """Write or update ``~/.pi/agent/models.json`` with a Sference provider.
+def _remove_launcher_pi_provider() -> bool:
+    """Drop the ``sference`` provider fields earlier launchers wrote to models.json.
 
-    ``models`` is the full list of pi ProviderModelConfig dicts to register —
-    the Sference-provided text-generation models from the live catalog (or just
-    the chosen model as an offline fallback). Existing providers other than
-    ``sference`` are preserved; only the ``sference`` block is overwritten.
+    They held a static model list (which an extension provider replaces) and
+    a plaintext copy of the credential. User keys such as ``modelOverrides``
+    stay. Returns whether the file changed.
     """
     path = _pi_models_json_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    providers = data.get("providers") if isinstance(data, dict) else None
+    block = providers.get("sference") if isinstance(providers, dict) else None
+    if not isinstance(block, dict):
+        return False
+    stale = [key for key in ("api", "baseUrl", "apiKey", "models") if key in block]
+    if not stale:
+        return False
+    for key in stale:
+        del block[key]
+    if not block:
+        del providers["sference"]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return True
 
-    provider = {
-        "api": "openai-responses",
-        "baseUrl": base_url,
-        "apiKey": api_key,
-        "models": models,
-    }
 
-    if path.exists():
-        with path.open("r", encoding="utf-8") as fh:
-            try:
-                data = json.load(fh)
-            except json.JSONDecodeError:
-                data = {}
-    else:
-        data = {}
-
-    data.setdefault("providers", {})
-    data["providers"]["sference"] = provider
-
-    with path.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-        fh.write("\n")
-
-    return path
+def _pi_has_stored_credential() -> bool:
+    """Whether pi's auth.json holds a Sference credential (an /login grant or a key)."""
+    try:
+        data = json.loads((_pi_agent_dir() / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("sference"), dict)
 
 
 def launch_pi(
     *,
-    api_key: str,
+    api_key: str | None,
     base_url: str,
     model: str,
     pi_args: list[str],
@@ -360,30 +364,9 @@ def launch_pi(
         )
         raise typer.Exit(code=1)
 
-    models = _build_pi_models(base_url=base_url, api_key=api_key, model=model)
-    chat_models = [entry for entry in models if entry.get("type") != "classifier"]
-    models_json = _write_pi_models_json(
-        base_url=base_url, api_key=api_key, models=chat_models
-    )
-    env = os.environ.copy()
-    extension_args: list[str] = []
-    if len(chat_models) != len(models):
-        # models.json only registers chat. Pi's extension API replaces a provider's
-        # model list, so pass both kinds. Credentials stay in the existing config.
-        env["SFERENCE_PI_MODEL_CATALOG"] = json.dumps(
-            {"baseUrl": base_url, "models": models}
-        )
-        extension_args = [
-            "--extension",
-            str(Path(__file__).with_name("pi-decisions.ts")),
-        ]
-    # `--models sference/**` scopes the /model picker (and Ctrl+P cycling) to the
-    # Sference provider only, so built-in / other configured providers are hidden
-    # by default instead of cluttering the picker. Using `**` (globstar) is
-    # required: pi matches `--models` patterns against `provider/modelId`, and
-    # Sference model ids contain a slash (e.g. `deepseek-ai/DeepSeek-V4.1-Flash-1017`), so `sference/*`
-    # would match nothing (`*` does not cross `/`) and the picker would fall back
-    # to showing every configured provider.
+    # `--models sference/**` scopes the /model picker (and Ctrl+P cycling) to
+    # Sference. `**` is required: pi matches patterns against
+    # `provider/modelId`, Sference ids contain a slash, and `*` does not cross it.
     cmd = [
         pi_bin,
         "--provider",
@@ -392,20 +375,63 @@ def launch_pi(
         model,
         "--models",
         "sference/**",
-        *extension_args,
         *pi_args,
     ]
+    stored = _pi_has_stored_credential()
 
     if dry_run:
-        typer.echo(f"Wrote provider 'sference' to {models_json}")
-        typer.echo(f"baseUrl: {base_url}")
-        typer.echo("api: openai-responses (/v1/responses)")
-        typer.echo(f"model: {model}")
-        typer.echo(f"models registered: {len(models)}")
-        typer.echo("model scope: sference/** (other providers hidden by default)")
-        typer.echo("apiKey: <redacted>")
+        typer.echo(f"extension: {PI_EXTENSION_SOURCE} -> {_pi_extension_dir()}")
+        typer.echo(f"SFERENCE_BASE_URL={base_url}")
+        typer.echo(f"SFERENCE_MODEL={model}")
+        if stored:
+            typer.echo("credential: pi's stored Sference login")
+        elif api_key:
+            typer.echo("SFERENCE_API_KEY=<redacted>")
+        else:
+            typer.echo("credential: none (run /login sference in pi)")
         typer.echo(f"command: {' '.join(cmd)}")
         return
+
+    status = install_pi_extension()
+    if status == "unmanaged":
+        typer.echo(
+            f"note: {_pi_extension_dir()} is not managed by sference-cli, so it was "
+            "left as is. Remove it to use the bundled Sference extension.",
+            err=True,
+        )
+    elif status != "current":
+        typer.echo(
+            f"sference: pi extension {status} at {_pi_extension_dir()}", err=True
+        )
+    if _remove_launcher_pi_provider():
+        typer.echo(
+            f"sference: removed the static sference provider from {_pi_models_json_path()} "
+            "(the extension registers it now)",
+            err=True,
+        )
+
+    env = os.environ.copy()
+    # The extension reads these: the host, and the model to seed before its
+    # first catalog fetch so `--model` resolves even offline.
+    env["SFERENCE_BASE_URL"] = base_url
+    env["SFERENCE_MODEL"] = model
+    if not stored:
+        if api_key:
+            # A pi login stored in auth.json would win over this anyway.
+            env["SFERENCE_API_KEY"] = api_key
+            if not api_key.startswith("sk_"):
+                typer.echo(
+                    "note: pi is borrowing this CLI's sign-in, which expires within "
+                    "24 h and is not refreshed inside pi. Run /login sference in pi "
+                    "once to give it a login of its own.",
+                    err=True,
+                )
+        else:
+            typer.echo(
+                "note: not signed in. Run /login sference in pi (SSO), or set "
+                "SFERENCE_API_KEY.",
+                err=True,
+            )
 
     _exec(pi_bin, cmd, env)
 
@@ -1390,7 +1416,7 @@ def register_launch_commands(app: typer.Typer) -> None:
     @launch_app.command(
         "pi",
         context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
-        help="Launch Pi with Sference OpenAI-compatible routing.",
+        help="Launch Pi with the Sference extension (live catalog, SSO, decision models).",
     )
     def pi(
         ctx: typer.Context,
@@ -1409,30 +1435,22 @@ def register_launch_commands(app: typer.Typer) -> None:
         dry_run: bool = typer.Option(
             False,
             "--dry-run",
-            help="Print provider config and command without launching Pi.",
+            help="Print the plan and command without installing anything or launching Pi.",
         ),
     ) -> None:
-        """Run ``pi`` with Sference credentials.
+        """Run ``pi`` with the Sference extension.
 
-        Writes a ``sference`` provider block to ``~/.pi/agent/models.json`` using
-        pi's ``openai-responses`` API (the Sference ``/v1/responses`` endpoint)
-        with ``baseUrl``, ``apiKey``, and the full list of Sference-provided
-        models (fetched live from ``GET /v1/models``), then execs
-        ``pi --provider sference --model <id> --models sference/**``. The
-        ``--models sference/**`` flag scopes the ``/model`` picker (and Ctrl+P
-        cycling) to Sference models only, so other configured providers are
-        hidden by default. ``**`` (globstar) is required because pi matches
-        patterns against ``provider/modelId`` and Sference model ids contain a
-        slash; ``sference/*`` would match nothing and show every provider. The
-        picker mirrors the currently-available catalog exactly; ``--model``
-        selects the active one and is never injected into the picker when absent
-        from a reachable catalog. If the catalog fetch fails (offline), only the
-        chosen model is registered.
-        Unknown options and trailing args are forwarded to Pi, e.g.
-        ``sference launch pi -- /path/to/project``.
+        Installs (or updates) the bundled Sference extension in pi's
+        extensions directory, then execs ``pi --provider sference --model <id>
+        --models sference/**``. The extension discovers chat and decision
+        models from ``GET /v1/models``, signs in with SSO through ``/login
+        sference``, and tunes requests. Until pi has a login of its own, this
+        CLI's credential is passed as ``SFERENCE_API_KEY``. Unknown options and
+        trailing args are forwarded to Pi, e.g. ``sference launch pi --
+        /path/to/project``.
         """
         launch_pi(
-            api_key=_launcher_credential(),
+            api_key=_optional_launcher_credential(),
             base_url=resolve_openai_base_url(base_url),
             model=resolve_model(model),
             pi_args=_forwarded_args(ctx),

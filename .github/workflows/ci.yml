@@ -40,3 +40,11 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run pi extension tests
+        # Node strips the TypeScript types itself; no install step needed.
+        run: node --test "cli/sference_cli/pi_extension/test/*.test.ts"

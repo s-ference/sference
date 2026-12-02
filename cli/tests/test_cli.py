@@ -1554,262 +1554,32 @@ def test_claude_requires_credential(monkeypatch, tmp_path: Path):
     assert "No API credential" in out
 
 
-_FAKE_PI_MODEL_ENTRIES = [
-    {
-        "id": "zai-org/GLM-5.2",
-        "display_name": "GLM 5.2",
-        "modality": "text_generation",
-        "context_tokens": 200000,
-        "capabilities": {
-            "thinking": {
-                "supported": True,
-                "types": {
-                    "enabled": {"supported": True},
-                    "adaptive": {"supported": False},
-                },
-            },
-            "image_input": {"supported": False},
-        },
-        "pricing": {
-            "input_per_million_usd": 0.6,
-            "output_per_million_usd": 2.2,
-            "cached_input_per_million_usd": 0.1,
-        },
-    },
-    {
-        "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
-        "display_name": "DeepSeek V4 Flash (0731)",
-        "modality": "text_generation",
-        "context_tokens": 131072,
-        "capabilities": {
-            "thinking": {
-                "supported": True,
-                "types": {
-                    "enabled": {"supported": True},
-                    "adaptive": {"supported": False},
-                },
-            },
-            "image_input": {"supported": False},
-        },
-        "pricing": {
-            "input_per_million_usd": 0.3,
-            "output_per_million_usd": 1.5,
-            "cached_input_per_million_usd": 0.07,
-        },
-    },
-    {
-        # Synthetic: the live catalog has no non-thinking vision model to borrow.
-        "id": "example/NoThink-Vision",
-        "display_name": "NoThink Vision",
-        "modality": "text_generation",
-        "context_tokens": 256000,
-        "capabilities": {
-            "thinking": {
-                "supported": False,
-                "types": {
-                    "enabled": {"supported": False},
-                    "adaptive": {"supported": False},
-                },
-            },
-            "image_input": {"supported": True},
-        },
-        "pricing": {
-            "input_per_million_usd": 1.0,
-            "output_per_million_usd": 4.0,
-            "cached_input_per_million_usd": 0.2,
-        },
-    },
-]
+@pytest.fixture
+def pi_home(monkeypatch, tmp_path: Path) -> Path:
+    """An isolated pi agent dir, a pi on PATH, and exec captured instead of run."""
+    agent_dir = tmp_path / "agent"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
+    monkeypatch.delenv("SFERENCE_API_KEY", raising=False)
+    monkeypatch.delenv("SFERENCE_BASE_URL", raising=False)
+    monkeypatch.delenv("SFERENCE_MODEL", raising=False)
+    monkeypatch.setattr(launch_mod, "find_pi_executable", lambda: "/usr/local/bin/pi")
+    return agent_dir
 
 
-def test_pi_dry_run_prints_config(monkeypatch, tmp_path: Path):
+def _launch_pi(monkeypatch, *args: str) -> tuple[object, list[tuple[list, dict]]]:
+    calls: list[tuple[list, dict]] = []
+    monkeypatch.setattr(
+        launch_mod, "_exec", lambda binary, cmd, env: calls.append((cmd, env))
+    )
+    return runner.invoke(cli_main.app, ["launch", "pi", *args]), calls
+
+
+def test_pi_installs_the_extension_and_execs_pi(monkeypatch, pi_home: Path):
     _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_pi_executable", lambda: "/usr/local/bin/pi"
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch._pi_models_json_path", lambda: tmp_path / "models.json"
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_PI_MODEL_ENTRIES,
-    )
-    result = runner.invoke(
-        cli_main.app,
-        [
-            "launch",
-            "pi",
-            "--dry-run",
-            "--model",
-            "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        ],
-    )
-    assert result.exit_code == 0
-    assert "Wrote provider 'sference' to" in result.stdout
-    assert "baseUrl: https://api.sference.com/v1" in result.stdout
-    assert "api: openai-responses (/v1/responses)" in result.stdout
-    assert "model: deepseek-ai/DeepSeek-V4.1-Flash-1017" in result.stdout
-    assert "models registered: 3" in result.stdout
-    assert (
-        "model scope: sference/** (other providers hidden by default)" in result.stdout
-    )
-    assert "apiKey: <redacted>" in result.stdout
-    assert (
-        "command: /usr/local/bin/pi --provider sference --model deepseek-ai/DeepSeek-V4.1-Flash-1017"
-        in result.stdout
-    )
-    assert "--models sference/**" in result.stdout
-
-
-def test_pi_writes_all_models(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_pi_executable", lambda: "/usr/local/bin/pi"
-    )
-    models_json = tmp_path / "models.json"
-    monkeypatch.setattr("sference_cli.launch._pi_models_json_path", lambda: models_json)
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_PI_MODEL_ENTRIES,
-    )
-    runner.invoke(cli_main.app, ["launch", "pi", "--dry-run"])
-    assert models_json.exists()
-    data = json.loads(models_json.read_text())
-    provider = data["providers"]["sference"]
-    assert provider["api"] == "openai-responses"
-    assert provider["baseUrl"] == "https://api.sference.com/v1"
-    assert provider["apiKey"] == "sk_fake_for_tests"
-    models = provider["models"]
-    # all fetched catalog models are registered
-    assert {m["id"] for m in models} == {e["id"] for e in _FAKE_PI_MODEL_ENTRIES}
-    by_id = {m["id"]: m for m in models}
-    # GLM: reasoning on, text-only, cost + context mapped. openai-responses drives
-    # reasoning via native reasoning.effort (no chat-completions thinkingFormat compat).
-    glm = by_id["zai-org/GLM-5.2"]
-    assert glm["name"] == "GLM 5.2"
-    assert glm["reasoning"] is True
-    assert glm["input"] == ["text"]
-    assert glm["cost"]["input"] == 0.6
-    assert glm["cost"]["output"] == 2.2
-    assert glm["cost"]["cacheRead"] == 0.1
-    assert glm["cost"]["cacheWrite"] == 0
-    assert glm["contextWindow"] == 200000
-    assert glm["maxTokens"] == 16384
-    assert "compat" not in glm
-    # Reasoning models expose only xhigh (max is rejected by Sference and omitted
-    # so a max selection clamps down to xhigh instead of 400ing).
-    assert glm["thinkingLevelMap"] == {"xhigh": "xhigh"}
-    # DeepSeek: reasoning on, no per-model thinking format under responses
-    deepseek = by_id["deepseek-ai/DeepSeek-V4-Flash-0731"]
-    assert deepseek["reasoning"] is True
-    assert "compat" not in deepseek
-    assert deepseek["thinkingLevelMap"] == {"xhigh": "xhigh"}
-    assert deepseek["contextWindow"] == 131072
-    assert deepseek["maxTokens"] == 16384
-    # non-reasoning, image input
-    vision = by_id["example/NoThink-Vision"]
-    assert vision["reasoning"] is False
-    assert vision["input"] == ["text", "image"]
-    assert "compat" not in vision
-    # non-reasoning model gets no thinkingLevelMap
-    assert "thinkingLevelMap" not in vision
-    assert vision["contextWindow"] == 256000
-    assert vision["maxTokens"] == 16384
-
-
-def test_pi_drops_model_no_longer_in_catalog(monkeypatch, tmp_path: Path):
-    """A model absent from the live catalog is not re-added, so a deprecated
-    model disappears from the picker instead of accumulating forever.
-
-    ``sference launch pi`` previously force-appended the chosen model as a bare
-    ``{id, name}`` whenever it was missing from the catalog — even when it was
-    the default and had been removed because it was deprecated. Running the
-    command again after a model is dropped would resurrect it every time.
-    """
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_pi_executable", lambda: "/usr/local/bin/pi"
-    )
-    models_json = tmp_path / "models.json"
-    monkeypatch.setattr("sference_cli.launch._pi_models_json_path", lambda: models_json)
-
-    # The chosen model (GLM-5.2) is in the catalog initially and registered.
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_PI_MODEL_ENTRIES,
-    )
-    runner.invoke(
-        cli_main.app, ["launch", "pi", "--dry-run", "--model", "zai-org/GLM-5.2"]
-    )
-    data = json.loads(models_json.read_text())
-    ids = {m["id"] for m in data["providers"]["sference"]["models"]}
-    assert "zai-org/GLM-5.2" in ids
-
-    # GLM-5.2 is removed from the catalog; --model should not re-add it.
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: [e for e in _FAKE_PI_MODEL_ENTRIES if e["id"] != "zai-org/GLM-5.2"],
-    )
-    runner.invoke(
-        cli_main.app, ["launch", "pi", "--dry-run", "--model", "zai-org/GLM-5.2"]
-    )
-    data = json.loads(models_json.read_text())
-    ids = [m["id"] for m in data["providers"]["sference"]["models"]]
-    assert "zai-org/GLM-5.2" not in ids
-    # live catalog models still registered, nothing stale
-    assert set(ids) == {"deepseek-ai/DeepSeek-V4-Flash-0731", "example/NoThink-Vision"}
-
-
-def test_pi_falls_back_when_fetch_fails(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_pi_executable", lambda: "/usr/local/bin/pi"
-    )
-    models_json = tmp_path / "models.json"
-    monkeypatch.setattr("sference_cli.launch._pi_models_json_path", lambda: models_json)
-
-    def raise_fetch(*a):
-        raise RuntimeError("network down")
-
-    monkeypatch.setattr("sference_cli.launch.fetch_sference_model_entries", raise_fetch)
-    result = runner.invoke(cli_main.app, ["launch", "pi", "--dry-run"])
-    assert result.exit_code == 0
-    out = (result.stdout or "") + (result.stderr or "")
-    assert "could not fetch model catalog" in out
-    data = json.loads(models_json.read_text())
-    models = data["providers"]["sference"]["models"]
-    # only the chosen (default) model is registered, as a bare {id, name}
-    assert [m["id"] for m in models] == [launch_mod.DEFAULT_MODEL]
-    assert models[0] == {
-        "id": launch_mod.DEFAULT_MODEL,
-        "name": launch_mod.DEFAULT_MODEL,
-    }
-
-
-def test_pi_forwards_extra_args(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_pi_executable", lambda: "/usr/local/bin/pi"
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch._pi_models_json_path", lambda: tmp_path / "models.json"
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_PI_MODEL_ENTRIES,
-    )
-    captured: dict = {}
-
-    def fake_execvpe(path: str, args: list[str], env: dict[str, str]) -> None:
-        captured["path"] = path
-        captured["args"] = args
-        raise SystemExit(0)
-
-    monkeypatch.setattr("sference_cli.launch.os.execvpe", fake_execvpe)
-    result = runner.invoke(cli_main.app, ["launch", "pi", "--", "/path/to/project"])
-    assert result.exit_code == 0
-    assert captured["path"] == "/usr/local/bin/pi"
-    assert captured["args"] == [
+    result, calls = _launch_pi(monkeypatch, "--", "/path/to/project")
+    assert result.exit_code == 0, result.output
+    cmd, env = calls[0]
+    assert cmd == [
         "/usr/local/bin/pi",
         "--provider",
         "sference",
@@ -1819,51 +1589,132 @@ def test_pi_forwards_extra_args(monkeypatch, tmp_path: Path):
         "sference/**",
         "/path/to/project",
     ]
+    assert env["SFERENCE_API_KEY"] == "sk_fake_for_tests"
+    assert env["SFERENCE_BASE_URL"] == "https://api.sference.com/v1"
+    assert env["SFERENCE_MODEL"] == launch_mod.DEFAULT_MODEL
+
+    installed = pi_home / "extensions" / "sference"
+    for rel in ("index.ts", "package.json", "lib/catalog.ts", "lib/auth.ts"):
+        assert (installed / rel).read_bytes() == (
+            launch_mod.PI_EXTENSION_SOURCE / rel
+        ).read_bytes()
+    # Only what pi loads: no tests, no dev config, no staging leftovers.
+    assert not (installed / "test").exists()
+    assert not (installed / "tsconfig.json").exists()
+    assert [p.name for p in pi_home.iterdir()] == ["extensions"]
 
 
-def test_pi_launch_registers_decisions_alongside_chat(monkeypatch, tmp_path):
+def test_pi_extension_is_updated_only_when_the_bundle_changed(
+    monkeypatch, pi_home: Path
+):
     _with_fake_credential(monkeypatch)
-    models_path = tmp_path / "models.json"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path))
-    monkeypatch.setattr(launch_mod, "find_pi_executable", lambda: "/usr/local/bin/pi")
-    classifier = {
-        "id": "test/classifier",
-        "modality": "decisions",
-        "context_tokens": 16384,
-        "pricing": {"input_per_million_usd": 0.1, "output_per_million_usd": 0},
-        "capabilities": {"image_input": {"supported": True}},
-    }
+    first, _ = _launch_pi(monkeypatch)
+    assert "pi extension installed" in first.output
+    again, _ = _launch_pi(monkeypatch)
+    assert "pi extension" not in again.output
 
-    def discover(base_url, key, modalities):
-        assert modalities == ("text_generation", "decisions")
-        return [*_FAKE_PI_MODEL_ENTRIES, classifier]
+    # An older CLI's copy: stale digest, stale content.
+    installed = pi_home / "extensions" / "sference"
+    (installed / launch_mod.PI_EXTENSION_MARKER).write_text("old\n")
+    (installed / "index.ts").write_text("// old\n")
+    (installed / "lib" / "gone.ts").write_text("// removed upstream\n")
+    updated, _ = _launch_pi(monkeypatch)
+    assert "pi extension updated" in updated.output
+    assert (installed / "index.ts").read_bytes() == (
+        launch_mod.PI_EXTENSION_SOURCE / "index.ts"
+    ).read_bytes()
+    assert not (installed / "lib" / "gone.ts").exists()
 
-    calls = []
-    monkeypatch.setattr(launch_mod, "fetch_sference_model_entries", discover)
-    monkeypatch.setattr(
-        launch_mod, "_exec", lambda binary, args, env: calls.append((args, env))
-    )
-    result = runner.invoke(cli_main.app, ["launch", "pi", "--", "/work"])
+
+def test_pi_leaves_a_users_own_extension_alone(monkeypatch, pi_home: Path):
+    _with_fake_credential(monkeypatch)
+    own = pi_home / "extensions" / "sference"
+    own.mkdir(parents=True)
+    (own / "index.ts").write_text("// mine\n")
+    result, calls = _launch_pi(monkeypatch)
     assert result.exit_code == 0
-    args, env = calls[0]
-    assert Path(args[args.index("--extension") + 1]).is_file()
-    assert args[-1] == "/work"
-    catalog = json.loads(env["SFERENCE_PI_MODEL_CATALOG"])
-    assert catalog["baseUrl"] == "https://api.sference.com/v1"
-    assert "sk_fake_for_tests" not in env["SFERENCE_PI_MODEL_CATALOG"]
-    chat = json.loads(models_path.read_text())["providers"]["sference"]["models"]
-    assert catalog["models"][:-1] == chat
-    assert {m["id"] for m in chat} == {e["id"] for e in _FAKE_PI_MODEL_ENTRIES}
-    assert catalog["models"][-1] == {
-        "id": "test/classifier",
-        "name": "test/classifier",
-        "type": "classifier",
-        "api": "typesafe-system-one",
-        "input": ["text", "image"],
-        "contextWindow": 16384,
-        "cost": {"input": 0.1, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-        "compat": {"imageInput": "images", "sendImageOptInHeader": False},
+    assert calls
+    assert (own / "index.ts").read_text() == "// mine\n"
+    assert "not managed by sference-cli" in result.output
+
+
+def test_pi_removes_the_provider_block_earlier_launchers_wrote(
+    monkeypatch, pi_home: Path
+):
+    _with_fake_credential(monkeypatch)
+    pi_home.mkdir()
+    models_json = pi_home / "models.json"
+    models_json.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "sference": {
+                        "api": "openai-responses",
+                        "baseUrl": "https://api.sference.com/v1",
+                        "apiKey": "sk_stale_plaintext",
+                        "models": [{"id": "m", "name": "m"}],
+                        "modelOverrides": {"m": {"maxTokens": 1}},
+                    },
+                    "other": {"baseUrl": "http://localhost"},
+                }
+            }
+        )
+    )
+    result, _ = _launch_pi(monkeypatch)
+    assert result.exit_code == 0
+    data = json.loads(models_json.read_text())
+    # The static list and plaintext key go; the user's own overrides stay.
+    assert data["providers"] == {
+        "sference": {"modelOverrides": {"m": {"maxTokens": 1}}},
+        "other": {"baseUrl": "http://localhost"},
     }
+
+    models_json.write_text(
+        json.dumps({"providers": {"sference": {"apiKey": "sk_x", "models": []}}})
+    )
+    _launch_pi(monkeypatch)
+    assert json.loads(models_json.read_text()) == {"providers": {}}
+
+
+def test_pi_prefers_its_own_stored_login(monkeypatch, pi_home: Path):
+    _with_fake_credential(monkeypatch)
+    pi_home.mkdir()
+    (pi_home / "auth.json").write_text(
+        json.dumps({"sference": {"type": "oauth", "access": "a", "refresh": "r"}})
+    )
+    result, calls = _launch_pi(monkeypatch)
+    assert result.exit_code == 0
+    _, env = calls[0]
+    assert "SFERENCE_API_KEY" not in env
+
+
+def test_pi_notes_that_a_borrowed_device_login_expires(monkeypatch, pi_home: Path):
+    monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.device.jwt")
+    result, calls = _launch_pi(monkeypatch)
+    _, env = calls[0]
+    assert env["SFERENCE_API_KEY"] == "eyJ.device.jwt"
+    assert "Run /login sference" in result.output
+
+
+def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
+    """pi can sign in on its own (/login sference), so no CLI login is required."""
+    monkeypatch.setattr(cli_main, "_read_token", lambda: None)
+    result, calls = _launch_pi(monkeypatch)
+    assert result.exit_code == 0
+    _, env = calls[0]
+    assert "SFERENCE_API_KEY" not in env
+    assert "not signed in" in result.output
+
+
+def test_pi_dry_run_changes_nothing(monkeypatch, pi_home: Path):
+    _with_fake_credential(monkeypatch)
+    result, calls = _launch_pi(monkeypatch, "--dry-run", "--model", "zai-org/GLM-5.3")
+    assert result.exit_code == 0
+    assert not calls
+    assert not pi_home.exists()
+    assert "SFERENCE_API_KEY=<redacted>" in result.output
+    assert "sk_fake_for_tests" not in result.output
+    assert "--model zai-org/GLM-5.3 --models sference/**" in result.output
 
 
 def test_pi_missing_binary_exits(monkeypatch):
@@ -1873,15 +1724,6 @@ def test_pi_missing_binary_exits(monkeypatch):
     assert result.exit_code == 1
     out = (result.stdout or "") + (result.stderr or "")
     assert "not found on PATH" in out
-
-
-def test_pi_requires_credential(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr(cli_main, "CREDENTIALS_PATH", tmp_path / "no_credentials.json")
-    monkeypatch.delenv("SFERENCE_API_KEY", raising=False)
-    result = runner.invoke(cli_main.app, ["launch", "pi", "--dry-run"])
-    assert result.exit_code == 1
-    out = (result.stdout or "") + (result.stderr or "")
-    assert "No API credential" in out
 
 
 def _opencode_entry(
