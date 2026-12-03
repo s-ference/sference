@@ -53,8 +53,9 @@ const THINKING_LEVELS = { xhigh: "xhigh", max: "max" } as const;
  * "none"` with a 400. /v1/models has no field for it yet, so mirror the API's
  * rule: the id, or the id an alias dispatches to (GLM-5.2 is served by 5.3
  * weights).
- * TODO: switch to a catalog capability once /v1/models publishes one; this
- * rule silently misses any new always-reasoning family.
+ * TODO: switch to a catalog capability once /v1/models publishes one
+ * (s-ference/sference-platform#1380); this rule silently misses any new
+ * always-reasoning family.
  */
 export function alwaysReasons(model: SferenceCatalogModel): boolean {
 	return [model.id, model.alias_of ?? ""].some((id) => id.toLowerCase().includes("glm-5.3"));
@@ -127,6 +128,8 @@ export function fromCatalog(model: SferenceCatalogModel): ProviderModelConfig {
 		contextWindow,
 		// Prompt and output share the window, so a larger cap is never valid.
 		maxTokens: Math.min(model.max_output_tokens ?? MAX_OUTPUT_TOKENS, contextWindow),
+		// Leave the cap to the server (see MAX_OUTPUT_TOKENS).
+		compat: { supportsMaxOutputTokens: false },
 	};
 }
 

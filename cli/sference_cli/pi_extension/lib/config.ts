@@ -45,14 +45,19 @@ export const MAX_QUEUE_WAIT_S = Math.min(
 );
 
 /**
- * Output ceiling per request (`max_output_tokens`), since /v1/models publishes
- * none. Matches the worker's streaming default: thinking tokens count as
- * output, so a much larger cap only lets a degenerate thinking loop run longer
- * and cost more before `max_output_tokens` stops it.
+ * pi's own output budget (compaction reserve, context math). Not sent: the
+ * server applies the same 32768 to every streaming request and clamps it to
+ * the window with the real prompt length, which pi can only estimate.
  */
-export const MAX_OUTPUT_TOKENS = positiveIntFromEnv("SFERENCE_MAX_OUTPUT_TOKENS", 32768);
+export const MAX_OUTPUT_TOKENS = 32768;
 
-/** Flex bills every token component at this factor of list price. */
+/**
+ * Flex bills every token component at this factor of list price: the
+ * catalog-wide default, which every live model uses today.
+ * TODO: read it from /v1/models, or use the billed cost, once the API exposes
+ * either (s-ference/sference-platform#1381); a per-model or per-user override
+ * makes this constant wrong.
+ */
 export const FLEX_PRICE_FACTOR = positiveFloatFromEnv("SFERENCE_FLEX_PRICE_FACTOR", 0.7);
 
 /** Re-check /v1/models at most this often within one process (pi's built-in catalogs use the same). */

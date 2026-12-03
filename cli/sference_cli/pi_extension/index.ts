@@ -255,8 +255,12 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
  * re-stamped too, so a changed SFERENCE_BASE_URL never serves a stale host.
  */
 function restamp(model: ProviderModelConfig): ProviderModelConfig {
-	const api = model.type === "classifier" ? CLASSIFIER_API : CHAT_API;
-	return { ...model, provider: PROVIDER_ID, api, baseUrl: BASE_URL } as unknown as ProviderModelConfig;
+	if (model.type === "classifier") {
+		return { ...model, provider: PROVIDER_ID, api: CLASSIFIER_API, baseUrl: BASE_URL } as unknown as ProviderModelConfig;
+	}
+	// Entries stored by an older extension lack the compat fromCatalog sets now.
+	const compat = { ...(model as { compat?: object }).compat, supportsMaxOutputTokens: false };
+	return { ...model, compat, provider: PROVIDER_ID, api: CHAT_API, baseUrl: BASE_URL } as unknown as ProviderModelConfig;
 }
 
 function isSferenceModel(ctx: ExtensionContext): boolean {

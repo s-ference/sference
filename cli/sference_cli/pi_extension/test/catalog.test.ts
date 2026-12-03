@@ -48,6 +48,8 @@ describe("fromCatalog: chat", () => {
 			cost: { input: 0.35, output: 1.32, cacheRead: 0.03, cacheWrite: 0 },
 			contextWindow: 1048576,
 			maxTokens: MAX_OUTPUT_TOKENS,
+			// The server applies and clamps the output cap itself.
+			compat: { supportsMaxOutputTokens: false },
 		});
 	});
 

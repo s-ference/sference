@@ -152,7 +152,7 @@ What the extension does:
 - **Chat** uses pi's `openai-responses` API (`/v1/responses`). The details:
   - Reasoning effort comes from pi's thinking level, and `xhigh` and `max` are passed through.
   - GLM-5.3 models always reason, so thinking "off" becomes the lowest effort instead of a 400.
-  - Output is capped at 32768 tokens (`SFERENCE_MAX_OUTPUT_TOKENS`), the worker's default.
+  - No `max_output_tokens` is sent. The server applies its 32768-token default to every model and fits it to the context window using the exact prompt length.
   - Every request carries `max_queue_wait_s` (300 s, `SFERENCE_MAX_QUEUE_WAIT_S`) and a `prompt_cache_key`, which keeps the session on a warm worker.
 - **Decision models** use pi's native System One classifier adapter (`POST /v1/systemone`). In codemode, list them with `models.getAvailableOfType("classifier", "sference")` and call `models.classify(model, { state, questions })`. Extensions use `ctx.modelRegistry.classify()`. Image-capable models accept up to 4 PNG, JPEG or WebP images in the call's `images`.
 - **Flex and cost.** `/sflex` toggles `service_tier: "flex"` for the session; set `SFERENCE_SERVICE_TIER=flex` to start with it on. Message cost is recomputed at Sference's rates: flex at 0.7× (`SFERENCE_FLEX_PRICE_FACTOR`), and the catalog's off-peak discount for requests that arrive in its window. Flex and off-peak do not stack; the lower one applies. Flex is priced only when the response says flex was actually served.
