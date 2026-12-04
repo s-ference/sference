@@ -4898,7 +4898,7 @@ wheels = [
 
 [[package]]
 name = "sference-cli"
-version = "0.5.1"
+version = "0.6.0"
 source = { editable = "cli" }
 dependencies = [
     { name = "sference-sdk" },
