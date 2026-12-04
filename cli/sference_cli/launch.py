@@ -1258,22 +1258,10 @@ def register_launch_commands(app: typer.Typer) -> None:
             envvar="SFERENCE_BASE_URL",
             help=f"Sference API base URL (default: {DEFAULT_API_BASE_URL}).",
         ),
-        no_anthropic: bool = typer.Option(
-            False,
-            "--no-anthropic",
-            hidden=True,
-            help="Deprecated no-op: the direct env-var mode is now the only mode.",
-        ),
         models: str | None = typer.Option(
             None,
             "--models",
             help="Comma-separated catalog ids for the /model picker (default: live GET /v1/models).",
-        ),
-        proxy_port: int | None = typer.Option(
-            None,
-            "--proxy-port",
-            hidden=True,
-            help="Deprecated no-op: there is no proxy anymore.",
         ),
         enable_tool_search: bool = typer.Option(
             False,
@@ -1332,16 +1320,6 @@ def register_launch_commands(app: typer.Typer) -> None:
                     )
 
         api_key = _launcher_credential()
-
-        if no_anthropic:
-            typer.echo(
-                "note: --no-anthropic is deprecated; the direct env-var mode is now the only mode.",
-                err=True,
-            )
-        if proxy_port is not None:
-            typer.echo(
-                "note: --proxy-port is deprecated; there is no proxy anymore.", err=True
-            )
 
         # Resolve the picker model set.
         if models:

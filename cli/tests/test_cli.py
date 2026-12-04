@@ -1421,9 +1421,7 @@ def test_launch_uses_sference_model_env(monkeypatch, tmp_path: Path):
         "sference_cli.launch.find_claude_executable", lambda: "/usr/local/bin/claude"
     )
     monkeypatch.setenv("SFERENCE_MODEL", "deepseek-ai/DeepSeek-V4-Flash-0731")
-    result = runner.invoke(
-        cli_main.app, ["launch", "claude", "--no-anthropic", "--dry-run"]
-    )
+    result = runner.invoke(cli_main.app, ["launch", "claude", "--dry-run"])
     assert result.exit_code == 0
     assert "ANTHROPIC_MODEL=deepseek-ai/DeepSeek-V4-Flash-0731" in result.stdout
 
@@ -1439,7 +1437,6 @@ def test_claude_dry_run_prints_env(monkeypatch, tmp_path: Path):
         [
             "launch",
             "claude",
-            "--no-anthropic",
             "--dry-run",
             "--model",
             "deepseek-ai/DeepSeek-V4-Flash",
@@ -1484,9 +1481,7 @@ def test_claude_forwards_extra_args(monkeypatch, tmp_path: Path):
         raise SystemExit(0)
 
     monkeypatch.setattr("sference_cli.launch.os.execvpe", fake_execvpe)
-    result = runner.invoke(
-        cli_main.app, ["launch", "claude", "--no-anthropic", "--resume", "abc"]
-    )
+    result = runner.invoke(cli_main.app, ["launch", "claude", "--resume", "abc"])
     assert result.exit_code == 0
     assert captured["path"] == "/usr/local/bin/claude"
     assert captured["args"][0] == "/usr/local/bin/claude"
@@ -1537,9 +1532,7 @@ def test_claude_missing_binary_exits(monkeypatch, tmp_path: Path):
     _with_fake_credential(monkeypatch)
     _mock_launch_net(monkeypatch, tmp_path)
     monkeypatch.setattr("sference_cli.launch.find_claude_executable", lambda: None)
-    result = runner.invoke(
-        cli_main.app, ["launch", "claude", "--no-anthropic", "--dry-run"]
-    )
+    result = runner.invoke(cli_main.app, ["launch", "claude", "--dry-run"])
     assert result.exit_code == 1
     out = (result.stdout or "") + (result.stderr or "")
     assert "not found on PATH" in out
@@ -2646,22 +2639,6 @@ def test_claude_prime_failure_is_warn_only(monkeypatch, tmp_path: Path):
     result = runner.invoke(cli_main.app, ["launch", "claude"])
     assert result.exit_code == 0
     assert "could not prime" in (result.stderr or "")
-
-
-def test_claude_deprecated_flags_are_noops(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    _mock_launch_net(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_claude_executable", lambda: "/usr/local/bin/claude"
-    )
-    result = runner.invoke(
-        cli_main.app,
-        ["launch", "claude", "--no-anthropic", "--proxy-port", "9999", "--dry-run"],
-    )
-    assert result.exit_code == 0
-    err = result.stderr or ""
-    assert "--no-anthropic is deprecated" in err
-    assert "--proxy-port is deprecated" in err
 
 
 def test_claude_catalog_fetch_failure_exits(monkeypatch, tmp_path: Path):
