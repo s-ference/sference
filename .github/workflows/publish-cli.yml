@@ -15,14 +15,27 @@ jobs:
   publish-npm:
     # The CLI launcher installs npm:pi-sference, so the package must exist
     # before a CLI that installs it can be published.
+    #
+    # Auth is npm trusted publishing (OIDC, no NPM_TOKEN secret): the
+    # pi-sference package settings on npmjs.com must register this workflow
+    # (GitHub Actions, org "s-ference", repo "sference", workflow filename
+    # "publish-cli.yml", npm publish allowed), and package.json's
+    # repository.url must match the repo. npm cannot configure a trusted
+    # publisher for a package that does not exist yet, so the initial
+    # version was published manually as a 0.0.0 placeholder (see
+    # CONTRIBUTING.md); every real release publishes from here and also
+    # generates a provenance attestation.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
+
+      # Trusted publishing needs npm >= 11.5.1.
+      - run: npm install -g npm@^11
 
       - name: Check tag matches the pi extension version
         if: github.ref_type == 'tag'
@@ -37,9 +50,9 @@ jobs:
       - name: Publish pi-sference to npm
         if: github.ref_type == 'tag'
         working-directory: cli/sference_cli/pi_extension
+        # npm detects the GitHub OIDC environment and mints a short-lived
+        # publish token by itself; no NODE_AUTH_TOKEN.
         run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   publish-cli:
     needs: publish-npm
