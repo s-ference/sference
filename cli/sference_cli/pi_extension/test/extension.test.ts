@@ -346,3 +346,21 @@ describe("/sference-refresh", () => {
 		assert.deepEqual(notes, [["sference catalog refresh failed: boom", "error"]]);
 	});
 });
+
+describe("duplicate copy guard", () => {
+	it("steps aside when another copy of the extension is already loaded", async () => {
+		// This suite's top-level import claimed the guard slot, so a second
+		// module instance — the shape of a leftover local copy next to the
+		// npm package — must register nothing. Node caches modules by URL,
+		// so the query string forces a fresh instance with a different
+		// import.meta.url.
+		const fresh = mockPi();
+		// A non-literal specifier keeps tsc from trying to resolve the URL
+		// with its query string; node happily imports a second instance.
+		const secondCopy = "../index.ts?second-copy" as string;
+		const dupe = (await import(secondCopy)).default;
+		await dupe(fresh.pi as never);
+		assert.equal(fresh.providers.size, 0);
+		assert.equal(fresh.commands.size, 0);
+	});
+});

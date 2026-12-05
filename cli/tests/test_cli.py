@@ -1,7 +1,5 @@
 import json
-import os
 import subprocess
-import time
 import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -1561,19 +1559,83 @@ def pi_home(monkeypatch, tmp_path: Path) -> Path:
     return agent_dir
 
 
-def _launch_pi(monkeypatch, *args: str) -> tuple[object, list[tuple[list, dict]]]:
-    calls: list[tuple[list, dict]] = []
+_PI_SPEC = f"npm:pi-sference@{launch_mod.__version__}"
+_PI_OLD_SPEC = "npm:pi-sference@0.7.0"
+
+
+def _launch_pi(
+    monkeypatch,
+    pi_home: Path,
+    *args: str,
+    npm_fails: bool = False,
+    stale_pin_left_behind: bool = False,
+) -> tuple[object, list[tuple[list, dict]], list[list[str]]]:
+    """Run ``launch pi`` with pi's package commands simulated.
+
+    ``pi install <spec>`` and ``pi remove <spec>`` manage settings.json the way
+    the real pi does: an npm spec identifies one package, so installing a new
+    pin replaces an older one — unless ``stale_pin_left_behind`` simulates a
+    pi that leaves the old declaration in place. ``npm_fails`` fails every
+    install. Returns the result, the exec'd pi invocations, and the package
+    commands that ran.
+    """
+    pi_calls: list[list[str]] = []
+    execs: list[tuple[list, dict]] = []
+
+    def fake_run(cmd: list, **_: object) -> subprocess.CompletedProcess:
+        args = [str(part) for part in cmd]
+        pi_calls.append(args)
+        if npm_fails:
+            return subprocess.CompletedProcess(
+                args, 1, "", "npm ERR! network unreachable"
+            )
+        settings = pi_home / "settings.json"
+        data = (
+            json.loads(settings.read_text(encoding="utf-8"))
+            if settings.exists()
+            else {}
+        )
+        packages = data.get("packages", [])
+        if args[1] == "install":
+            spec = args[2]
+            if not stale_pin_left_behind:
+                packages = [
+                    source
+                    for source in packages
+                    if not source.startswith("npm:pi-sference@")
+                ]
+            packages.append(spec)
+        elif args[1] == "remove":
+            packages = [source for source in packages if source != args[2]]
+        data["packages"] = packages
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, "Installed", "")
+
+    monkeypatch.setattr(launch_mod.subprocess, "run", fake_run)
     monkeypatch.setattr(
-        launch_mod, "_exec", lambda binary, cmd, env: calls.append((cmd, env))
+        launch_mod, "_exec", lambda binary, cmd, env: execs.append((cmd, env))
     )
-    return runner.invoke(cli_main.app, ["launch", "pi", *args]), calls
+    return runner.invoke(cli_main.app, ["launch", "pi", *args]), execs, pi_calls
 
 
-def test_pi_installs_the_extension_and_execs_pi(monkeypatch, pi_home: Path):
+def test_pi_pins_the_published_package_and_execs_pi(monkeypatch, pi_home: Path):
+    """A first launch installs the pinned npm package and retires the local
+    copy pre-npm CLIs bundled."""
     _with_fake_credential(monkeypatch)
-    result, calls = _launch_pi(monkeypatch, "--", "/path/to/project")
+    legacy = pi_home / "extensions" / "sference"
+    legacy.mkdir(parents=True)
+    (legacy / launch_mod.PI_EXTENSION_MARKER).write_text("stale\n")
+
+    result, execs, pi_calls = _launch_pi(monkeypatch, pi_home, "--", "/path/to/project")
+
     assert result.exit_code == 0, result.output
-    cmd, env = calls[0]
+    assert pi_calls == [["/usr/local/bin/pi", "install", _PI_SPEC]]
+    assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
+    # The npm package replaces the bundled copy this CLI used to maintain.
+    assert not legacy.exists()
+    assert f"pinned to pi-sference@{launch_mod.__version__}" in result.output
+    cmd, env = execs[0]
     assert cmd == [
         "/usr/local/bin/pi",
         "--provider",
@@ -1588,56 +1650,80 @@ def test_pi_installs_the_extension_and_execs_pi(monkeypatch, pi_home: Path):
     assert env["SFERENCE_BASE_URL"] == "https://api.sference.com/v1"
     assert env["SFERENCE_MODEL"] == launch_mod.DEFAULT_MODEL
 
-    installed = pi_home / "extensions" / "sference"
-    for rel in ("index.ts", "package.json", "lib/catalog.ts", "lib/auth.ts"):
-        assert (installed / rel).read_bytes() == (
-            launch_mod.PI_EXTENSION_SOURCE / rel
-        ).read_bytes()
-    # Only what pi loads: no tests, no dev config, no staging leftovers.
-    assert not (installed / "test").exists()
-    assert not (installed / "tsconfig.json").exists()
-    assert [p.name for p in pi_home.iterdir()] == ["extensions"]
+
+def test_pi_is_quiet_when_the_pinned_version_is_installed(monkeypatch, pi_home: Path):
+    pi_home.mkdir()
+    (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_SPEC]}))
+    result, execs, pi_calls = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0, result.output
+    # The pin matches, so pi is not even asked to install anything.
+    assert pi_calls == []
+    assert "pi extension" not in result.output
+    assert execs
 
 
-def test_pi_extension_is_updated_only_when_the_bundle_changed(
-    monkeypatch, pi_home: Path
-):
+def test_pi_upgrades_an_older_pin(monkeypatch, pi_home: Path):
+    pi_home.mkdir()
+    (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_OLD_SPEC]}))
+    result, _, pi_calls = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0, result.output
+    assert pi_calls == [["/usr/local/bin/pi", "install", _PI_SPEC]]
+    assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
+
+
+def test_pi_cleans_up_an_older_pin_pi_left_declared(monkeypatch, pi_home: Path):
+    """pi replaces same-name declarations; if it ever left the old one
+    behind, the launcher removes it so exactly one copy loads."""
+    pi_home.mkdir()
+    (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_OLD_SPEC]}))
+    result, _, pi_calls = _launch_pi(monkeypatch, pi_home, stale_pin_left_behind=True)
+    assert result.exit_code == 0, result.output
+    assert pi_calls == [
+        ["/usr/local/bin/pi", "install", _PI_SPEC],
+        ["/usr/local/bin/pi", "remove", _PI_OLD_SPEC],
+    ]
+    assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
+
+
+def test_pi_keeps_an_older_pin_when_npm_is_unreachable(monkeypatch, pi_home: Path):
+    pi_home.mkdir()
+    (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_OLD_SPEC]}))
+    result, execs, _ = _launch_pi(monkeypatch, pi_home, npm_fails=True)
+    assert result.exit_code == 0, result.output
+    assert f"keeping {_PI_OLD_SPEC}" in result.output
+    assert json.loads((pi_home / "settings.json").read_text())["packages"] == [
+        _PI_OLD_SPEC
+    ]
+    assert execs  # pi still launches with the older extension
+
+
+def test_pi_keeps_the_bundled_copy_when_npm_is_unreachable(monkeypatch, pi_home: Path):
+    legacy = pi_home / "extensions" / "sference"
+    legacy.mkdir(parents=True)
+    (legacy / launch_mod.PI_EXTENSION_MARKER).write_text("stale\n")
+    result, execs, _ = _launch_pi(monkeypatch, pi_home, npm_fails=True)
+    assert result.exit_code == 0, result.output
+    assert "existing local copy stays in place" in result.output
+    assert legacy.exists()
+    assert execs
+
+
+def test_pi_exits_when_no_extension_can_serve_pi(monkeypatch, pi_home: Path):
+    """Without the extension pi has no sference provider, so a failed install
+    with nothing to fall back on is an error, not a broken pi session."""
     _with_fake_credential(monkeypatch)
-    first, _ = _launch_pi(monkeypatch)
-    assert "pi extension installed" in first.output
-    again, _ = _launch_pi(monkeypatch)
-    assert "pi extension" not in again.output
-
-    # An older CLI's copy: stale digest, stale content.
-    installed = pi_home / "extensions" / "sference"
-    (installed / launch_mod.PI_EXTENSION_MARKER).write_text("old\n")
-    (installed / "index.ts").write_text("// old\n")
-    (installed / "lib" / "gone.ts").write_text("// removed upstream\n")
-    updated, _ = _launch_pi(monkeypatch)
-    assert "pi extension updated" in updated.output
-    assert (installed / "index.ts").read_bytes() == (
-        launch_mod.PI_EXTENSION_SOURCE / "index.ts"
-    ).read_bytes()
-    assert not (installed / "lib" / "gone.ts").exists()
+    result, execs, _ = _launch_pi(monkeypatch, pi_home, npm_fails=True)
+    assert result.exit_code == 1
+    assert not execs  # pi is never exec'd without its provider
+    out = (result.stdout or "") + (result.stderr or "")
+    assert "could not install the pi extension" in out
+    assert "check the network and retry" in out
 
 
-def test_pi_leaves_a_users_own_extension_alone(monkeypatch, pi_home: Path):
-    _with_fake_credential(monkeypatch)
-    own = pi_home / "extensions" / "sference"
-    own.mkdir(parents=True)
-    (own / "index.ts").write_text("// mine\n")
-    result, calls = _launch_pi(monkeypatch)
-    assert result.exit_code == 0
-    assert calls
-    assert (own / "index.ts").read_text() == "// mine\n"
-    assert "not managed by sference-cli" in result.output
-
-
-def test_pi_leaves_a_users_own_models_json_provider_alone(monkeypatch, pi_home: Path):
-    """An unmanaged extension dir means the models.json sference block is the
-    user's too (their own extension may rely on it), so the migration strip
-    that removes the old launcher's static provider must not touch it."""
-    _with_fake_credential(monkeypatch)
+def test_pi_leaves_a_user_maintained_local_copy_alone(monkeypatch, pi_home: Path):
+    """A local copy the user maintains is not ours to delete, and while it
+    is all that serves pi (npm unreachable), the models.json sference block is
+    theirs too — their extension may rely on it."""
     own = pi_home / "extensions" / "sference"
     own.mkdir(parents=True)
     (own / "index.ts").write_text("// mine\n")
@@ -1655,34 +1741,16 @@ def test_pi_leaves_a_users_own_models_json_provider_alone(monkeypatch, pi_home: 
             }
         )
     )
-    result, _ = _launch_pi(monkeypatch)
-    assert result.exit_code == 0
+    result, execs, _ = _launch_pi(monkeypatch, pi_home, npm_fails=True)
+    assert result.exit_code == 0, result.output
+    assert execs
+    assert (own / "index.ts").read_text() == "// mine\n"
+    assert "pi-sference package takes precedence" in result.output
     assert json.loads(models_json.read_text())["providers"]["sference"] == {
         "baseUrl": "https://their-proxy.example/v1",
         "apiKey": "sk_theirs",
         "models": [{"id": "m", "name": "m"}],
     }
-
-
-def test_pi_sweeps_abandoned_staging_dirs(monkeypatch, pi_home: Path):
-    """A killed launch can leave a staging dir (or the -old half of an
-    interrupted swap) in the agent dir; the next install sweeps it, but never
-    a staging dir another concurrent launch is actively filling."""
-    _with_fake_credential(monkeypatch)
-    pi_home.mkdir()
-    stale = pi_home / ".sference-extension-abandoned"
-    stale.mkdir()
-    (stale / "index.ts").write_text("// half-copied\n")
-    old = time.time() - 2 * launch_mod._PI_STAGING_MAX_AGE_S
-    os.utime(stale, (old, old))
-    fresh = pi_home / ".sference-extension-in-flight"
-    fresh.mkdir()
-    (fresh / "index.ts").write_text("// copying\n")
-
-    result, _ = _launch_pi(monkeypatch)
-    assert result.exit_code == 0
-    assert not stale.exists()
-    assert (fresh / "index.ts").read_text() == "// copying\n"
 
 
 def test_pi_removes_the_provider_block_earlier_launchers_wrote(
@@ -1707,8 +1775,8 @@ def test_pi_removes_the_provider_block_earlier_launchers_wrote(
             }
         )
     )
-    result, _ = _launch_pi(monkeypatch)
-    assert result.exit_code == 0
+    result, _, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0, result.output
     data = json.loads(models_json.read_text())
     # The static list and plaintext key go; the user's own overrides stay.
     assert data["providers"] == {
@@ -1719,7 +1787,7 @@ def test_pi_removes_the_provider_block_earlier_launchers_wrote(
     models_json.write_text(
         json.dumps({"providers": {"sference": {"apiKey": "sk_x", "models": []}}})
     )
-    _launch_pi(monkeypatch)
+    _launch_pi(monkeypatch, pi_home)
     assert json.loads(models_json.read_text()) == {"providers": {}}
 
 
@@ -1729,7 +1797,7 @@ def test_pi_prefers_its_own_stored_login(monkeypatch, pi_home: Path):
     (pi_home / "auth.json").write_text(
         json.dumps({"sference": {"type": "oauth", "access": "a", "refresh": "r"}})
     )
-    result, calls = _launch_pi(monkeypatch)
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
     assert result.exit_code == 0
     _, env = calls[0]
     assert "SFERENCE_API_KEY" not in env
@@ -1737,7 +1805,7 @@ def test_pi_prefers_its_own_stored_login(monkeypatch, pi_home: Path):
 
 def test_pi_notes_that_a_borrowed_device_login_expires(monkeypatch, pi_home: Path):
     monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.device.jwt")
-    result, calls = _launch_pi(monkeypatch)
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
     _, env = calls[0]
     assert env["SFERENCE_API_KEY"] == "eyJ.device.jwt"
     assert "Run /login sference" in result.output
@@ -1746,7 +1814,7 @@ def test_pi_notes_that_a_borrowed_device_login_expires(monkeypatch, pi_home: Pat
 def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
     """pi can sign in on its own (/login sference), so no CLI login is required."""
     monkeypatch.setattr(cli_main, "_read_token", lambda: None)
-    result, calls = _launch_pi(monkeypatch)
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
     assert result.exit_code == 0
     _, env = calls[0]
     assert "SFERENCE_API_KEY" not in env
@@ -1755,10 +1823,14 @@ def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
 
 def test_pi_dry_run_changes_nothing(monkeypatch, pi_home: Path):
     _with_fake_credential(monkeypatch)
-    result, calls = _launch_pi(monkeypatch, "--dry-run", "--model", "zai-org/GLM-5.3")
+    result, execs, pi_calls = _launch_pi(
+        monkeypatch, pi_home, "--dry-run", "--model", "zai-org/GLM-5.3"
+    )
     assert result.exit_code == 0
-    assert not calls
+    assert not execs
+    assert pi_calls == []
     assert not pi_home.exists()
+    assert f"package: {_PI_SPEC}" in result.output
     assert "SFERENCE_API_KEY=<redacted>" in result.output
     assert "sk_fake_for_tests" not in result.output
     assert "--model zai-org/GLM-5.3 --models sference/**" in result.output

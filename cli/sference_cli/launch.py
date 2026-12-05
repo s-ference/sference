@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import os
 import re
@@ -11,13 +10,12 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import typer
 
-from . import cursor_config
+from . import __version__, cursor_config
 from ._discovery import (
     AUTO_COMPACT_WINDOW_ENV_KEY,
     DEFAULT_AUTO_COMPACT_WINDOW,
@@ -228,31 +226,22 @@ def launch_claude_code(
     _exec(claude_bin, cmd, env)
 
 
-# The pi extension ships inside this package and is copied into pi's
-# auto-discovered extensions directory, so plain `pi` keeps working (and stays
-# on the version this CLI installed) after the launcher exits.
-PI_EXTENSION_SOURCE = Path(__file__).with_name("pi_extension")
-PI_EXTENSION_NAME = "sference"
-# Holds the digest of the installed files. Without it the directory is the
-# user's own and the launcher leaves it alone.
+# The pi extension ships as the npm package `pi-sference`, published in
+# lockstep with this CLI: same version number, released by the same
+# `cli-v<version>` tag. The launcher pins the exact version it shipped with,
+# so pi keeps loading the code this CLI was tested against.
+PI_PACKAGE = "pi-sference"
+# Directory that pre-npm launchers (<= 0.7.0) bundled the extension into.
+# It still exists on machines that used them; the digest marker identifies
+# the copy this CLI wrote, which the launcher retires once the npm package
+# is pinned. Without the marker the directory is the user's own and is left
+# alone (the extension's load guard keeps the two from double-registering).
+PI_LEGACY_EXTENSION_DIR = "sference"
 PI_EXTENSION_MARKER = ".sference-cli-managed"
-# Development files that pi does not load. package-lock.json appears when a
-# dev typechecks the extension (npm install); it must never reach a user's
-# extensions directory nor change the install digest.
-_PI_EXTENSION_SKIP = {
-    "test",
-    "tsconfig.json",
-    "package-lock.json",
-    "node_modules",
-    "__pycache__",
-}
-# Staging directories are built in the agent dir (outside extensions/, so pi
-# never sees a partial copy) and renamed into place; the same prefix covers
-# the "-old" copy of an update.
-_PI_STAGING_PREFIX = ".sference-extension-"
-# A live install copies and renames within seconds; anything this old was
-# abandoned by a killed launch and is safe to sweep on the next one.
-_PI_STAGING_MAX_AGE_S = 3600
+# `pi install` shells out to npm; bound the wait so a stuck network cannot
+# hang the launcher. Installing one small dependency-free package is quick;
+# the bound only catches pathological cases.
+PI_INSTALL_TIMEOUT_S = 300
 
 
 def _pi_agent_dir() -> Path:
@@ -264,78 +253,116 @@ def _pi_models_json_path() -> Path:
     return _pi_agent_dir() / "models.json"
 
 
-def _pi_extension_dir() -> Path:
-    return _pi_agent_dir() / "extensions" / PI_EXTENSION_NAME
+def _pi_settings_path() -> Path:
+    return _pi_agent_dir() / "settings.json"
 
 
-def _pi_extension_files() -> list[Path]:
-    """Bundled extension files pi loads, relative to the bundle root, sorted."""
-    files = []
-    for path in PI_EXTENSION_SOURCE.rglob("*"):
-        rel = path.relative_to(PI_EXTENSION_SOURCE)
-        if path.is_file() and not _PI_EXTENSION_SKIP.intersection(rel.parts):
-            files.append(rel)
-    return sorted(files)
-
-
-def _pi_extension_digest() -> str:
-    digest = hashlib.sha256()
-    for rel in _pi_extension_files():
-        digest.update(rel.as_posix().encode() + b"\0")
-        digest.update((PI_EXTENSION_SOURCE / rel).read_bytes() + b"\0")
-    return digest.hexdigest()
-
-
-def _sweep_stale_staging(agent_dir: Path) -> None:
-    """Remove staging dirs abandoned by an interrupted install (crash, kill)."""
-    cutoff = time.time() - _PI_STAGING_MAX_AGE_S
-    for entry in agent_dir.glob(f"{_PI_STAGING_PREFIX}*"):
-        try:
-            if entry.is_dir() and entry.stat().st_mtime < cutoff:
-                shutil.rmtree(entry, ignore_errors=True)
-        except OSError:
-            pass  # unreadable or vanishing concurrently; the next launch retries
-
-
-def install_pi_extension() -> str:
-    """Install or update the bundled extension; return what happened.
-
-    ``installed``/``updated``/``current``, or ``unmanaged`` when the directory
-    exists without our marker (the user's own extension, left untouched).
-    The new copy is built beside the target and swapped in, so a pi starting
-    concurrently never loads a half-copied extension.
-    """
-    target = _pi_extension_dir()
-    marker = target / PI_EXTENSION_MARKER
-    if target.exists() and not marker.is_file():
-        return "unmanaged"
-    digest = _pi_extension_digest()
-    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest:
-        return "current"
-
-    # Staged outside extensions/ so pi's discovery never sees the partial copy.
-    _pi_agent_dir().mkdir(parents=True, exist_ok=True)
-    _sweep_stale_staging(_pi_agent_dir())
-    staging = Path(tempfile.mkdtemp(prefix=_PI_STAGING_PREFIX, dir=_pi_agent_dir()))
+def _pi_package_sources() -> list[str]:
+    """Package sources declared in pi's settings.json, as pi wrote them."""
     try:
-        for rel in _pi_extension_files():
-            dest = staging / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(PI_EXTENSION_SOURCE / rel, dest)
-        (staging / PI_EXTENSION_MARKER).write_text(digest + "\n", encoding="utf-8")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        existed = target.exists()
-        if existed:
-            retired = staging.with_name(staging.name + "-old")
-            target.rename(retired)
-            staging.rename(target)
-            shutil.rmtree(retired, ignore_errors=True)
-        else:
-            staging.rename(target)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    return "updated" if existed else "installed"
+        data = json.loads(_pi_settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = data.get("packages") if isinstance(data, dict) else None
+    sources: list[str] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, str):
+            sources.append(entry)
+        elif isinstance(entry, dict) and isinstance(entry.get("source"), str):
+            sources.append(entry["source"])
+    return sources
+
+
+def _legacy_extension_dir() -> Path:
+    return _pi_agent_dir() / "extensions" / PI_LEGACY_EXTENSION_DIR
+
+
+def _retire_managed_legacy_extension() -> None:
+    """Delete the bundled copy pre-npm launchers installed, but only ours."""
+    target = _legacy_extension_dir()
+    try:
+        if (target / PI_EXTENSION_MARKER).is_file():
+            shutil.rmtree(target, ignore_errors=True)
+    except OSError:
+        pass  # unreadable or vanishing concurrently; the next launch retries
+
+
+def ensure_pi_extension(pi_bin: str) -> str:
+    """Pin pi's sference extension to the npm version shipped with this CLI.
+
+    Returns "current" (the pin already matches), "installed" (pin added or
+    upgraded), or a "kept" variant when `pi install` failed and something
+    already installed keeps serving pi: "kept-old-pin" (an older pi-sference
+    pin), "kept-local" (the legacy copy this CLI wrote) or "kept-user-local"
+    (a directory the user maintains). Exits instead when the extension
+    cannot be installed at all — pi would have no sference provider to run
+    with.
+    """
+    spec = f"npm:{PI_PACKAGE}@{__version__}"
+    sources = _pi_package_sources()
+    if spec in sources:
+        _retire_managed_legacy_extension()
+        return "current"
+    older = [source for source in sources if source.startswith(f"npm:{PI_PACKAGE}@")]
+    try:
+        result = subprocess.run(
+            [pi_bin, "install", spec],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=PI_INSTALL_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        result = None
+        failure = str(e)
+    if result is not None and result.returncode == 0:
+        # pi identifies packages by name, so the new pin replaces an older
+        # declaration; clean it up anyway in case pi ever leaves it behind.
+        for source in older:
+            if source in _pi_package_sources():
+                subprocess.run(
+                    [pi_bin, "remove", source],
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
+                )
+        _retire_managed_legacy_extension()
+        return "installed"
+    if older:
+        typer.echo(
+            f"sference: could not update the pi extension to {spec}; "
+            f"keeping {older[0]} for now",
+            err=True,
+        )
+        return "kept-old-pin"
+    legacy = _legacy_extension_dir()
+    if (legacy / PI_EXTENSION_MARKER).is_file():
+        typer.echo(
+            f"sference: could not install the pi extension ({spec}); the "
+            "existing local copy stays in place",
+            err=True,
+        )
+        return "kept-local"
+    if legacy.exists():
+        typer.echo(
+            f"sference: could not install the pi extension ({spec}); the "
+            "local copy in the extensions directory stays in place",
+            err=True,
+        )
+        return "kept-user-local"
+    message = f"sference: could not install the pi extension ({spec})."
+    if result is None:
+        message += f"\n{failure}"
+    else:
+        tail = (result.stderr or result.stdout or "").strip().splitlines()
+        if tail:
+            message += f"\n{tail[-1]}"
+    typer.echo(
+        message + "\nThe package comes from npm; check the network and retry. "
+        "pi needs it to provide the sference models.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
 
 
 def _remove_launcher_pi_provider() -> bool:
@@ -407,7 +434,9 @@ def launch_pi(
     stored = _pi_has_stored_credential()
 
     if dry_run:
-        typer.echo(f"extension: {PI_EXTENSION_SOURCE} -> {_pi_extension_dir()}")
+        typer.echo(
+            f"package: npm:{PI_PACKAGE}@{__version__} (pinned by sference launch pi)"
+        )
         typer.echo(f"SFERENCE_BASE_URL={base_url}")
         typer.echo(f"SFERENCE_MODEL={model}")
         if stored:
@@ -419,27 +448,30 @@ def launch_pi(
         typer.echo(f"command: {' '.join(cmd)}")
         return
 
-    status = install_pi_extension()
-    if status == "unmanaged":
+    status = ensure_pi_extension(pi_bin)
+    if status == "installed":
         typer.echo(
-            f"note: {_pi_extension_dir()} is not managed by sference-cli, so it was "
-            "left as is. Remove it to use the bundled Sference extension.",
+            f"sference: pi extension pinned to {PI_PACKAGE}@{__version__}", err=True
+        )
+    legacy = _legacy_extension_dir()
+    if legacy.exists() and not (legacy / PI_EXTENSION_MARKER).is_file():
+        typer.echo(
+            f"note: {legacy} is a pre-npm copy this CLI did not install; the "
+            f"{PI_PACKAGE} package takes precedence. Remove the directory to avoid "
+            "loading the extension twice.",
             err=True,
         )
-    else:
-        if status != "current":
-            typer.echo(
-                f"sference: pi extension {status} at {_pi_extension_dir()}", err=True
-            )
-        # The static provider block is this launcher's own earlier state, so
-        # only migrate it when the bundled extension is (or just became) the
-        # active one; a user-managed extension owns its models.json keys too.
-        if _remove_launcher_pi_provider():
-            typer.echo(
-                f"sference: removed the static sference provider from {_pi_models_json_path()} "
-                "(the extension registers it now)",
-                err=True,
-            )
+    # The static provider block is this launcher's own earlier state, so
+    # migrate it whenever this launcher's extension is (or just became) the
+    # active one; a user-maintained local copy owns its models.json keys too.
+    if status in ("current", "installed", "kept-old-pin", "kept-local") and (
+        _remove_launcher_pi_provider()
+    ):
+        typer.echo(
+            f"sference: removed the static sference provider from {_pi_models_json_path()} "
+            "(the extension registers it now)",
+            err=True,
+        )
 
     env = os.environ.copy()
     # The extension reads these: the host, and the model to seed before its

@@ -28,6 +28,7 @@ The SDK (`sference-sdk`) and the CLI (`sference-cli`) are versioned and released
 2. If the CLI needs new SDK code, raise `sference-sdk>=` in `cli/pyproject.toml` to the new SDK version in the same PR.
 3. After merging, tag the merge commit on `main` and push the tag, for example `git tag cli-v0.6.0 && git push origin cli-v0.6.0`. If the tag doesn't match the version in `pyproject.toml`, the publish workflow stops.
 4. To release both packages, push both tags. The CLI workflow waits until the SDK version it requires can be installed from PyPI before it uploads, so it never publishes a CLI that can't be installed.
+5. The CLI release also publishes the pi extension: `cli-v<version>` pushes `pi-sference` to npm (same version number, requires the `NPM_TOKEN` secret) before the CLI goes to PyPI, because the CLI launcher pins `npm:pi-sference@<version>`. Keep `cli/sference_cli/pi_extension/package.json` in lockstep with `cli/pyproject.toml` in the same PR.
 
 Tags before 0.5.0 used a shared `v<version>` tag that published both packages.
 
