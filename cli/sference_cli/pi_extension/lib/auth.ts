@@ -1,5 +1,5 @@
 /**
- * Sference SSO for pi: the RFC 8628 device flow `sference auth login` uses,
+ * sference SSO for pi: the RFC 8628 device flow `sference auth login` uses,
  * exposed through pi's `/login sference`.
  *
  * pi stores the grant in its own auth.json and refreshes it under its
@@ -143,7 +143,7 @@ export async function loginWithDeviceFlow(
 		intervalSeconds: intervalS,
 		expiresInSeconds: expiresInS,
 	});
-	callbacks.onProgress?.("Waiting for approval in the Sference console...");
+	callbacks.onProgress?.("Waiting for approval in the sference console...");
 
 	const deadline = now() + expiresInS * 1000;
 	while (true) {

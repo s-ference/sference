@@ -1,5 +1,7 @@
 import json
+import os
 import subprocess
+import time
 import urllib.error
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -1636,6 +1638,58 @@ def test_pi_leaves_a_users_own_extension_alone(monkeypatch, pi_home: Path):
     assert calls
     assert (own / "index.ts").read_text() == "// mine\n"
     assert "not managed by sference-cli" in result.output
+
+
+def test_pi_leaves_a_users_own_models_json_provider_alone(monkeypatch, pi_home: Path):
+    """An unmanaged extension dir means the models.json sference block is the
+    user's too (their own extension may rely on it), so the migration strip
+    that removes the old launcher's static provider must not touch it."""
+    _with_fake_credential(monkeypatch)
+    own = pi_home / "extensions" / "sference"
+    own.mkdir(parents=True)
+    (own / "index.ts").write_text("// mine\n")
+    models_json = pi_home / "models.json"
+    models_json.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "sference": {
+                        "baseUrl": "https://their-proxy.example/v1",
+                        "apiKey": "sk_theirs",
+                        "models": [{"id": "m", "name": "m"}],
+                    }
+                }
+            }
+        )
+    )
+    result, _ = _launch_pi(monkeypatch)
+    assert result.exit_code == 0
+    assert json.loads(models_json.read_text())["providers"]["sference"] == {
+        "baseUrl": "https://their-proxy.example/v1",
+        "apiKey": "sk_theirs",
+        "models": [{"id": "m", "name": "m"}],
+    }
+
+
+def test_pi_sweeps_abandoned_staging_dirs(monkeypatch, pi_home: Path):
+    """A killed launch can leave a staging dir (or the -old half of an
+    interrupted swap) in the agent dir; the next install sweeps it, but never
+    a staging dir another concurrent launch is actively filling."""
+    _with_fake_credential(monkeypatch)
+    pi_home.mkdir()
+    stale = pi_home / ".sference-extension-abandoned"
+    stale.mkdir()
+    (stale / "index.ts").write_text("// half-copied\n")
+    old = time.time() - 2 * launch_mod._PI_STAGING_MAX_AGE_S
+    os.utime(stale, (old, old))
+    fresh = pi_home / ".sference-extension-in-flight"
+    fresh.mkdir()
+    (fresh / "index.ts").write_text("// copying\n")
+
+    result, _ = _launch_pi(monkeypatch)
+    assert result.exit_code == 0
+    assert not stale.exists()
+    assert (fresh / "index.ts").read_text() == "// copying\n"
 
 
 def test_pi_removes_the_provider_block_earlier_launchers_wrote(

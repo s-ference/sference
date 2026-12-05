@@ -1,5 +1,5 @@
 /**
- * Mapping from Sference's `GET /v1/models` catalog to pi model configs.
+ * Mapping from sference's `GET /v1/models` catalog to pi model configs.
  *
  * Pure (type-only imports) so `node --test` runs it without pi installed.
  */
@@ -98,7 +98,7 @@ export function fromCatalog(model: SferenceCatalogModel): ProviderModelConfig {
 			},
 			contextWindow,
 			// Without this pi assumes TypeSafe: images as `assets` plus an
-			// opt-in header. Sference takes data URLs in a top-level `images`.
+			// opt-in header. sference takes data URLs in a top-level `images`.
 			compat: { imageInput: "images", sendImageOptInHeader: false },
 		} as ProviderModelConfig;
 	}

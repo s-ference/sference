@@ -2,16 +2,19 @@
  * Cost accounting for chat requests.
  *
  * pi prices a message at list rates, and its Responses adapter applies
- * OpenAI's flex multiplier (0.5x) whenever the response echoes
- * `service_tier: "flex"`. Sference bills differently:
+ * OpenAI's own tier multipliers whenever the response echoes a tier (flex
+ * 0.5x, priority 2x). sference bills differently:
  *   - flex at `FLEX_PRICE_FACTOR` (0.7x) of list price;
+ *   - priority at `PRIORITY_PRICE_FACTOR` (1.3x), a premium for being
+ *     scheduled ahead of default traffic;
  *   - off-peak at the catalog's `off_peak.price_factor` for requests that
  *     arrive inside the window;
- *   - the two do not stack: the lower factor wins.
+ *   - flex and off-peak do not stack: the lower factor wins. Priority is a
+ *     premium, not a discount, so it multiplies with the off-peak factor.
  * So the cost is recomputed from token counts rather than scaled from pi's.
  */
 
-import { FLEX_PRICE_FACTOR } from "./config.ts";
+import { FLEX_PRICE_FACTOR, PRIORITY_PRICE_FACTOR } from "./config.ts";
 import type { OffPeak } from "./catalog.ts";
 
 export interface UsageCost {
@@ -67,18 +70,25 @@ export function inOffPeakWindow(offPeak: OffPeak, at: number): boolean {
 }
 
 /**
- * The multiplier Sference applies to list price. `servedTier` is what the
+ * The multiplier sference applies to list price. `servedTier` is what the
  * response says was served (a flex request on an account without flex is
- * served, and billed, at the default tier). `requestedAt` is when the request
- * arrived: the server prices by arrival time.
+ * served, and billed, at the default tier; priority is never downgraded —
+ * an account without it rejects the request). `requestedAt` is when the
+ * request arrived: the server prices by arrival time.
  */
 export function priceFactor(options: {
 	servedTier?: string;
 	offPeak?: OffPeak | null;
 	requestedAt: number;
 	flexFactor?: number;
+	priorityFactor?: number;
 }): number {
-	const flex = options.servedTier === "flex" ? (options.flexFactor ?? FLEX_PRICE_FACTOR) : 1;
+	const tier =
+		options.servedTier === "flex"
+			? (options.flexFactor ?? FLEX_PRICE_FACTOR)
+			: options.servedTier === "priority"
+				? (options.priorityFactor ?? PRIORITY_PRICE_FACTOR)
+				: 1;
 	const offPeakFactor =
 		options.offPeak &&
 		options.offPeak.price_factor > 0 &&
@@ -86,7 +96,9 @@ export function priceFactor(options: {
 		inOffPeakWindow(options.offPeak, options.requestedAt)
 			? options.offPeak.price_factor
 			: 1;
-	return Math.min(flex, offPeakFactor);
+	// Flex and off-peak are both discounts: the lower one wins. Priority is a
+	// premium, so it multiplies with the off-peak discount instead.
+	return options.servedTier === "priority" ? tier * offPeakFactor : Math.min(tier, offPeakFactor);
 }
 
 /** Cost of `tokens` at `rates` (per million) scaled by `factor`. */

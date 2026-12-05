@@ -40,6 +40,30 @@ describe("priceFactor", () => {
 		assert.equal(priceFactor({ servedTier: undefined, requestedAt: berlinNoon, flexFactor: 0.7 }), 1);
 	});
 
+	it("prices priority at its premium, and only when priority was served", () => {
+		assert.equal(priceFactor({ servedTier: "priority", requestedAt: berlinNoon, priorityFactor: 1.3 }), 1.3);
+		assert.equal(priceFactor({ servedTier: undefined, requestedAt: berlinNoon, priorityFactor: 1.3 }), 1);
+		assert.equal(priceFactor({ servedTier: "default", requestedAt: berlinNoon, priorityFactor: 1.3 }), 1);
+	});
+
+	it("multiplies the priority premium with off-peak (unlike flex, which takes the lower)", () => {
+		// Priority is a premium, not a discount, so it stacks with off-peak.
+		assert.equal(
+			priceFactor({ servedTier: "priority", offPeak, requestedAt: berlin2300, priorityFactor: 1.3 }),
+			0.65,
+		);
+		// An off-peak factor that is not a discount is ignored.
+		assert.equal(
+			priceFactor({
+				servedTier: "priority",
+				offPeak: { ...offPeak, price_factor: 1 },
+				requestedAt: berlin2300,
+				priorityFactor: 1.3,
+			}),
+			1.3,
+		);
+	});
+
 	it("does not stack flex with off-peak: the lower factor wins", () => {
 		assert.equal(
 			priceFactor({ servedTier: "flex", offPeak, requestedAt: berlin2300, flexFactor: 0.7 }),

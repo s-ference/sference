@@ -79,7 +79,7 @@ describe("fromCatalog: chat", () => {
 });
 
 describe("fromCatalog: decisions", () => {
-	it("maps a decision model to a System One classifier with Sference's image format", () => {
+	it("maps a decision model to a System One classifier with sference's image format", () => {
 		assert.deepEqual(fromCatalog(clef), {
 			type: "classifier",
 			id: "Cloudflare/clef",

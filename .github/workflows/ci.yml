@@ -46,5 +46,14 @@ jobs:
           node-version: "22"
 
       - name: Run pi extension tests
-        # Node strips the TypeScript types itself; no install step needed.
-        run: node --test "cli/sference_cli/pi_extension/test/*.test.ts"
+        # Node strips the TypeScript types itself; the flag enables the module
+        # mocks that keep the classifier-path tests hermetic. Needs 22.18+.
+        run: node --experimental-test-module-mocks --test "cli/sference_cli/pi_extension/test/*.test.ts"
+
+      - name: Typecheck the pi extension
+        # devDependencies pin the pi packages the extension compiles against;
+        # bump them deliberately when adopting a newer pi.
+        working-directory: cli/sference_cli/pi_extension
+        run: |
+          npm install --no-package-lock
+          npm run typecheck

@@ -236,8 +236,23 @@ PI_EXTENSION_NAME = "sference"
 # Holds the digest of the installed files. Without it the directory is the
 # user's own and the launcher leaves it alone.
 PI_EXTENSION_MARKER = ".sference-cli-managed"
-# Development files that pi does not load.
-_PI_EXTENSION_SKIP = {"test", "tsconfig.json", "node_modules", "__pycache__"}
+# Development files that pi does not load. package-lock.json appears when a
+# dev typechecks the extension (npm install); it must never reach a user's
+# extensions directory nor change the install digest.
+_PI_EXTENSION_SKIP = {
+    "test",
+    "tsconfig.json",
+    "package-lock.json",
+    "node_modules",
+    "__pycache__",
+}
+# Staging directories are built in the agent dir (outside extensions/, so pi
+# never sees a partial copy) and renamed into place; the same prefix covers
+# the "-old" copy of an update.
+_PI_STAGING_PREFIX = ".sference-extension-"
+# A live install copies and renames within seconds; anything this old was
+# abandoned by a killed launch and is safe to sweep on the next one.
+_PI_STAGING_MAX_AGE_S = 3600
 
 
 def _pi_agent_dir() -> Path:
@@ -271,6 +286,17 @@ def _pi_extension_digest() -> str:
     return digest.hexdigest()
 
 
+def _sweep_stale_staging(agent_dir: Path) -> None:
+    """Remove staging dirs abandoned by an interrupted install (crash, kill)."""
+    cutoff = time.time() - _PI_STAGING_MAX_AGE_S
+    for entry in agent_dir.glob(f"{_PI_STAGING_PREFIX}*"):
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass  # unreadable or vanishing concurrently; the next launch retries
+
+
 def install_pi_extension() -> str:
     """Install or update the bundled extension; return what happened.
 
@@ -289,7 +315,8 @@ def install_pi_extension() -> str:
 
     # Staged outside extensions/ so pi's discovery never sees the partial copy.
     _pi_agent_dir().mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".sference-extension-", dir=_pi_agent_dir()))
+    _sweep_stale_staging(_pi_agent_dir())
+    staging = Path(tempfile.mkdtemp(prefix=_PI_STAGING_PREFIX, dir=_pi_agent_dir()))
     try:
         for rel in _pi_extension_files():
             dest = staging / rel
@@ -399,16 +426,20 @@ def launch_pi(
             "left as is. Remove it to use the bundled Sference extension.",
             err=True,
         )
-    elif status != "current":
-        typer.echo(
-            f"sference: pi extension {status} at {_pi_extension_dir()}", err=True
-        )
-    if _remove_launcher_pi_provider():
-        typer.echo(
-            f"sference: removed the static sference provider from {_pi_models_json_path()} "
-            "(the extension registers it now)",
-            err=True,
-        )
+    else:
+        if status != "current":
+            typer.echo(
+                f"sference: pi extension {status} at {_pi_extension_dir()}", err=True
+            )
+        # The static provider block is this launcher's own earlier state, so
+        # only migrate it when the bundled extension is (or just became) the
+        # active one; a user-managed extension owns its models.json keys too.
+        if _remove_launcher_pi_provider():
+            typer.echo(
+                f"sference: removed the static sference provider from {_pi_models_json_path()} "
+                "(the extension registers it now)",
+                err=True,
+            )
 
     env = os.environ.copy()
     # The extension reads these: the host, and the model to seed before its
