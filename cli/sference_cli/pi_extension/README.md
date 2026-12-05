@@ -1,11 +1,11 @@
-# pi-sference
+# @sference/pi
 
 [sference](https://sference.com) as a first-class provider for the [pi coding agent](https://pi.dev): the full live model catalog — chat and System One decision models — straight from `/v1/models`.
 
 ## Install
 
 ```bash
-pi install npm:pi-sference
+pi install npm:@sference/pi
 ```
 
 Then sign in inside pi:
@@ -50,7 +50,7 @@ pi install ./cli/sference_cli/pi_extension
 
 ## Versioning
 
-`pi-sference` is released in lockstep with the sference CLI: version `X.Y.Z` of the package ships the same extension code as CLI `X.Y.Z`. The CLI installs the package unpinned, so `pi update --extensions` can move the extension forward independently. The changelog below lists each release.
+`@sference/pi` is released in lockstep with the sference CLI: version `X.Y.Z` of the package ships the same extension code as CLI `X.Y.Z`. The CLI installs the package unpinned, so `pi update --extensions` can move the extension forward independently. The changelog below lists each release.
 
 ## License
 
