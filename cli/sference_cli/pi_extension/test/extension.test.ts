@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it, mock } from "node:test";
 
 // Pin the "pi without classifier support" path: no TypeSafe provider to
-// borrow, so decision models are hidden. Mocked (not just absent) so the
-// tests are hermetic even when pi-ai is installed for typechecking.
+// borrow, so decision models are hidden. mock.module() replaces pi-ai's
+// providers wholesale, so the suite is deterministic whether or not a real
+// pi-ai is installed — but the specifier must resolve, which needs the
+// devDependencies installed (CI does this before running the tests).
 mock.module("@earendil-works/pi-ai/providers/all", {
 	namedExports: { builtinProviders: () => [] },
 });

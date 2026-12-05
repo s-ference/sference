@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
 
 // Pin the "pi with classifier support" path: a fake TypeSafe provider whose
-// classify() records its binding, so decision-model registration and
-// re-stamping can be asserted without pi installed.
+// classify() records its binding. mock.module() needs the specifier to
+// resolve, so the devDependencies must be installed (CI does) — the mock
+// then replaces the real pi-ai either way.
 const classifyCalls: Array<{ thisId: string | undefined; args: unknown[] }> = [];
 const fakeTypesafe = {
 	id: "typesafe",
