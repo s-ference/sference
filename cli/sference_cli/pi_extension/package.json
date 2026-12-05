@@ -1,7 +1,7 @@
 {
 	"name": "@sference/pi",
 	"version": "0.10.0",
-	"description": "sference provider for pi: live /v1/models catalog (chat and decision models), SSO login, queue-wait tuning, flex/priority tiers and off-peak cost accounting. Published in lockstep with the sference CLI, which pins this package on `sference launch pi`.",
+	"description": "sference provider for pi: live /v1/models catalog (chat and decision models), SSO login, queue-wait tuning, flex/priority tiers and off-peak cost accounting. Published in lockstep with the sference CLI, which installs it on `sference launch pi`; `pi update --extensions` moves it forward.",
 	"type": "module",
 	"license": "Apache-2.0",
 	"keywords": ["pi-package", "pi-extension", "sference"],
