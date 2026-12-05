@@ -45,6 +45,20 @@ type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0
 /** Session tier shown in pi's status line while one is selected. */
 const TIER_STATUS_KEY = "sference-tier";
 
+/**
+ * A leftover pre-npm local copy (or a manual git checkout) can coexist with
+ * the installed npm package: pi identifies local extensions by path and npm
+ * packages by name, so both load. They run as separate module roots but
+ * share the JS realm, and registering the provider and commands twice would
+ * duplicate them in the UI. The first module evaluation claims a global slot
+ * keyed by its own source URL; a copy whose URL differs steps aside, while
+ * /reload — which re-evaluates the same URL — keeps working.
+ */
+const LOAD_GUARD_SLOT = "__sferencePiExtensionUrl";
+const realm = globalThis as typeof globalThis & { [LOAD_GUARD_SLOT]?: string };
+const priorSferenceCopy = realm[LOAD_GUARD_SLOT];
+realm[LOAD_GUARD_SLOT] = import.meta.url;
+
 /** Cap on remembered response tiers; aborted/error streams leave stale entries behind. */
 const MAX_TRACKED_RESPONSE_TIERS = 128;
 
@@ -74,6 +88,11 @@ async function loadSystemOne(): Promise<ProviderClassifier | undefined> {
 }
 
 export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> {
+	if (priorSferenceCopy !== undefined && priorSferenceCopy !== import.meta.url) {
+		// Another copy of this extension is already registered (see
+		// LOAD_GUARD_SLOT); this one is redundant.
+		return;
+	}
 	const systemOne = await loadSystemOne();
 
 	// Session state. pi re-runs the factory on /reload, which resets it.

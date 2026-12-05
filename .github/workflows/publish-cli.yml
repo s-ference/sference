@@ -12,7 +12,37 @@ permissions:
   id-token: write
 
 jobs:
+  publish-npm:
+    # The CLI launcher pins npm:pi-sference@<version>, so the npm package
+    # must exist before a CLI that references it can be installed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Check tag matches the pi extension version
+        if: github.ref_type == 'tag'
+        run: |
+          tag="${GITHUB_REF_NAME#cli-v}"
+          version="$(node -p "require('./cli/sference_cli/pi_extension/package.json').version")"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::pi_extension/package.json is $version but the tag is $tag"
+            exit 1
+          fi
+
+      - name: Publish pi-sference to npm
+        if: github.ref_type == 'tag'
+        working-directory: cli/sference_cli/pi_extension
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
   publish-cli:
+    needs: publish-npm
     runs-on: ubuntu-latest
     environment: pypi
     steps:
