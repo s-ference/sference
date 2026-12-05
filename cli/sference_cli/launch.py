@@ -15,7 +15,7 @@ from pathlib import Path
 
 import typer
 
-from . import __version__, cursor_config
+from . import cursor_config
 from ._discovery import (
     AUTO_COMPACT_WINDOW_ENV_KEY,
     DEFAULT_AUTO_COMPACT_WINDOW,
@@ -228,9 +228,12 @@ def launch_claude_code(
 
 # The pi extension ships as the npm package `pi-sference`, published in
 # lockstep with this CLI: same version number, released by the same
-# `cli-v<version>` tag. The launcher pins the exact version it shipped with,
-# so pi keeps loading the code this CLI was tested against.
+# `cli-v<version>` tag. The launcher installs it without a version pin, so
+# `pi update --extensions` can move the extension forward independently of
+# this CLI (pi stores npm sources verbatim and identifies packages by name,
+# so the spec replaces any versioned declaration of the same package).
 PI_PACKAGE = "pi-sference"
+PI_PACKAGE_SPEC = f"npm:{PI_PACKAGE}"
 # Directory that pre-npm launchers (<= 0.7.0) bundled the extension into.
 # It still exists on machines that used them; the digest marker identifies
 # the copy this CLI wrote, which the launcher retires once the npm package
@@ -288,25 +291,26 @@ def _retire_managed_legacy_extension() -> None:
 
 
 def ensure_pi_extension(pi_bin: str) -> str:
-    """Pin pi's sference extension to the npm version shipped with this CLI.
+    """Make sure pi loads the sference extension from the npm package.
 
-    Returns "current" (the pin already matches), "installed" (pin added or
-    upgraded), or a "kept" variant when `pi install` failed and something
-    already installed keeps serving pi: "kept-old-pin" (an older pi-sference
-    pin), "kept-local" (the legacy copy this CLI wrote) or "kept-user-local"
-    (a directory the user maintains). Exits instead when the extension
-    cannot be installed at all — pi would have no sference provider to run
-    with.
+    Returns "current" (the package is already declared), "installed"
+    (declaration added or upgraded), or a "kept" variant when `pi install`
+    failed and something already installed keeps serving pi: "kept-decl"
+    (an existing pi-sference declaration), "kept-local" (the legacy copy
+    this CLI wrote) or "kept-user-local" (a directory the user maintains).
+    Exits instead when the extension cannot be installed at all — pi would
+    have no sference provider to run with.
     """
-    spec = f"npm:{PI_PACKAGE}@{__version__}"
     sources = _pi_package_sources()
-    if spec in sources:
+    if PI_PACKAGE_SPEC in sources:
         _retire_managed_legacy_extension()
         return "current"
+    # A versioned declaration (a manual pin, or a pre-0.9.0 launcher's)
+    # still names this package; pi replaces it by name on install.
     older = [source for source in sources if source.startswith(f"npm:{PI_PACKAGE}@")]
     try:
         result = subprocess.run(
-            [pi_bin, "install", spec],
+            [pi_bin, "install", PI_PACKAGE_SPEC],
             capture_output=True,
             check=False,
             text=True,
@@ -316,8 +320,9 @@ def ensure_pi_extension(pi_bin: str) -> str:
         result = None
         failure = str(e)
     if result is not None and result.returncode == 0:
-        # pi identifies packages by name, so the new pin replaces an older
-        # declaration; clean it up anyway in case pi ever leaves it behind.
+        # pi identifies packages by name, so the install replaces a
+        # versioned declaration; clean it up anyway in case pi ever leaves
+        # it behind.
         for source in older:
             if source in _pi_package_sources():
                 subprocess.run(
@@ -330,27 +335,27 @@ def ensure_pi_extension(pi_bin: str) -> str:
         return "installed"
     if older:
         typer.echo(
-            f"sference: could not update the pi extension to {spec}; "
+            f"sference: could not update the pi extension to {PI_PACKAGE_SPEC}; "
             f"keeping {older[0]} for now",
             err=True,
         )
-        return "kept-old-pin"
+        return "kept-decl"
     legacy = _legacy_extension_dir()
     if (legacy / PI_EXTENSION_MARKER).is_file():
         typer.echo(
-            f"sference: could not install the pi extension ({spec}); the "
+            f"sference: could not install the pi extension ({PI_PACKAGE_SPEC}); the "
             "existing local copy stays in place",
             err=True,
         )
         return "kept-local"
     if legacy.exists():
         typer.echo(
-            f"sference: could not install the pi extension ({spec}); the "
+            f"sference: could not install the pi extension ({PI_PACKAGE_SPEC}); the "
             "local copy in the extensions directory stays in place",
             err=True,
         )
         return "kept-user-local"
-    message = f"sference: could not install the pi extension ({spec})."
+    message = f"sference: could not install the pi extension ({PI_PACKAGE_SPEC})."
     if result is None:
         message += f"\n{failure}"
     else:
@@ -434,9 +439,7 @@ def launch_pi(
     stored = _pi_has_stored_credential()
 
     if dry_run:
-        typer.echo(
-            f"package: npm:{PI_PACKAGE}@{__version__} (pinned by sference launch pi)"
-        )
+        typer.echo(f"package: {PI_PACKAGE_SPEC} (pi update --extensions updates it)")
         typer.echo(f"SFERENCE_BASE_URL={base_url}")
         typer.echo(f"SFERENCE_MODEL={model}")
         if stored:
@@ -451,7 +454,7 @@ def launch_pi(
     status = ensure_pi_extension(pi_bin)
     if status == "installed":
         typer.echo(
-            f"sference: pi extension pinned to {PI_PACKAGE}@{__version__}", err=True
+            f"sference: pi extension installed from npm ({PI_PACKAGE})", err=True
         )
     legacy = _legacy_extension_dir()
     if legacy.exists() and not (legacy / PI_EXTENSION_MARKER).is_file():
@@ -464,7 +467,7 @@ def launch_pi(
     # The static provider block is this launcher's own earlier state, so
     # migrate it whenever this launcher's extension is (or just became) the
     # active one; a user-maintained local copy owns its models.json keys too.
-    if status in ("current", "installed", "kept-old-pin", "kept-local") and (
+    if status in ("current", "installed", "kept-decl", "kept-local") and (
         _remove_launcher_pi_provider()
     ):
         typer.echo(

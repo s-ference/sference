@@ -16,7 +16,7 @@ Then sign in inside pi:
 
 Single sign-on runs in the browser and gives pi its own rotating credential. Alternatively set `SFERENCE_API_KEY` in the environment. After signing in, pick sference models with `/model` (or scope the picker with `pi --models 'sference/**'`).
 
-If you use the [sference CLI](https://pypi.org/project/sference-cli/), none of this is manual: `sference launch pi` pins the exact `pi-sference` version matching the CLI release and keeps it updated.
+If you use the [sference CLI](https://pypi.org/project/sference-cli/), none of this is manual: `sference launch pi` installs the package if it is missing and retires the pre-npm local copy.
 
 ## What it adds
 
@@ -50,7 +50,7 @@ pi install ./cli/sference_cli/pi_extension
 
 ## Versioning
 
-`pi-sference` is released in lockstep with the sference CLI: version `X.Y.Z` of the package ships the same extension code as CLI `X.Y.Z`, and the CLI pins that exact version. The changelog below lists each release.
+`pi-sference` is released in lockstep with the sference CLI: version `X.Y.Z` of the package ships the same extension code as CLI `X.Y.Z`. The CLI installs the package unpinned, so `pi update --extensions` can move the extension forward independently. The changelog below lists each release.
 
 ## License
 
