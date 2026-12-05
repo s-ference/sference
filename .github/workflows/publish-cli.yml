@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   publish-npm:
-    # The CLI launcher pins npm:pi-sference@<version>, so the npm package
-    # must exist before a CLI that references it can be installed.
+    # The CLI launcher installs npm:pi-sference, so the package must exist
+    # before a CLI that installs it can be published.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

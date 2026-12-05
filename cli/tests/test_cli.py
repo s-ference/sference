@@ -1559,7 +1559,7 @@ def pi_home(monkeypatch, tmp_path: Path) -> Path:
     return agent_dir
 
 
-_PI_SPEC = f"npm:pi-sference@{launch_mod.__version__}"
+_PI_SPEC = "npm:pi-sference"
 _PI_OLD_SPEC = "npm:pi-sference@0.7.0"
 
 
@@ -1619,9 +1619,10 @@ def _launch_pi(
     return runner.invoke(cli_main.app, ["launch", "pi", *args]), execs, pi_calls
 
 
-def test_pi_pins_the_published_package_and_execs_pi(monkeypatch, pi_home: Path):
-    """A first launch installs the pinned npm package and retires the local
-    copy pre-npm CLIs bundled."""
+def test_pi_installs_the_published_package_and_execs_pi(monkeypatch, pi_home: Path):
+    """A first launch installs the npm package — unpinned, so pi's own
+    update flow can move it — and retires the local copy pre-npm CLIs
+    bundled."""
     _with_fake_credential(monkeypatch)
     legacy = pi_home / "extensions" / "sference"
     legacy.mkdir(parents=True)
@@ -1634,7 +1635,7 @@ def test_pi_pins_the_published_package_and_execs_pi(monkeypatch, pi_home: Path):
     assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
     # The npm package replaces the bundled copy this CLI used to maintain.
     assert not legacy.exists()
-    assert f"pinned to pi-sference@{launch_mod.__version__}" in result.output
+    assert "pi extension installed from npm (pi-sference)" in result.output
     cmd, env = execs[0]
     assert cmd == [
         "/usr/local/bin/pi",
@@ -1656,13 +1657,15 @@ def test_pi_is_quiet_when_the_pinned_version_is_installed(monkeypatch, pi_home: 
     (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_SPEC]}))
     result, execs, pi_calls = _launch_pi(monkeypatch, pi_home)
     assert result.exit_code == 0, result.output
-    # The pin matches, so pi is not even asked to install anything.
+    # The declaration matches, so pi is not even asked to install anything.
     assert pi_calls == []
     assert "pi extension" not in result.output
     assert execs
 
 
-def test_pi_upgrades_an_older_pin(monkeypatch, pi_home: Path):
+def test_pi_replaces_a_versioned_declaration(monkeypatch, pi_home: Path):
+    """A versioned declaration (a manual pin) still names the package, and
+    pi matches by name, so installing the unpinned spec replaces it."""
     pi_home.mkdir()
     (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_OLD_SPEC]}))
     result, _, pi_calls = _launch_pi(monkeypatch, pi_home)
@@ -1671,7 +1674,7 @@ def test_pi_upgrades_an_older_pin(monkeypatch, pi_home: Path):
     assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
 
 
-def test_pi_cleans_up_an_older_pin_pi_left_declared(monkeypatch, pi_home: Path):
+def test_pi_cleans_up_a_versioned_declaration_left_behind(monkeypatch, pi_home: Path):
     """pi replaces same-name declarations; if it ever left the old one
     behind, the launcher removes it so exactly one copy loads."""
     pi_home.mkdir()
@@ -1685,7 +1688,7 @@ def test_pi_cleans_up_an_older_pin_pi_left_declared(monkeypatch, pi_home: Path):
     assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
 
 
-def test_pi_keeps_an_older_pin_when_npm_is_unreachable(monkeypatch, pi_home: Path):
+def test_pi_keeps_a_declared_copy_when_npm_is_unreachable(monkeypatch, pi_home: Path):
     pi_home.mkdir()
     (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_OLD_SPEC]}))
     result, execs, _ = _launch_pi(monkeypatch, pi_home, npm_fails=True)
@@ -1694,7 +1697,7 @@ def test_pi_keeps_an_older_pin_when_npm_is_unreachable(monkeypatch, pi_home: Pat
     assert json.loads((pi_home / "settings.json").read_text())["packages"] == [
         _PI_OLD_SPEC
     ]
-    assert execs  # pi still launches with the older extension
+    assert execs  # pi still launches with the declared extension
 
 
 def test_pi_keeps_the_bundled_copy_when_npm_is_unreachable(monkeypatch, pi_home: Path):
