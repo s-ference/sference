@@ -1559,8 +1559,8 @@ def pi_home(monkeypatch, tmp_path: Path) -> Path:
     return agent_dir
 
 
-_PI_SPEC = "npm:pi-sference"
-_PI_OLD_SPEC = "npm:pi-sference@0.7.0"
+_PI_SPEC = "npm:@sference/pi"
+_PI_OLD_SPEC = "npm:@sference/pi@0.7.0"
 
 
 def _launch_pi(
@@ -1602,7 +1602,7 @@ def _launch_pi(
                 packages = [
                     source
                     for source in packages
-                    if not source.startswith("npm:pi-sference@")
+                    if not source.startswith("npm:@sference/pi@")
                 ]
             packages.append(spec)
         elif args[1] == "remove":
@@ -1635,7 +1635,7 @@ def test_pi_installs_the_published_package_and_execs_pi(monkeypatch, pi_home: Pa
     assert json.loads((pi_home / "settings.json").read_text())["packages"] == [_PI_SPEC]
     # The npm package replaces the bundled copy this CLI used to maintain.
     assert not legacy.exists()
-    assert "pi extension installed from npm (pi-sference)" in result.output
+    assert "pi extension installed from npm (@sference/pi)" in result.output
     cmd, env = execs[0]
     assert cmd == [
         "/usr/local/bin/pi",
@@ -1748,7 +1748,7 @@ def test_pi_leaves_a_user_maintained_local_copy_alone(monkeypatch, pi_home: Path
     assert result.exit_code == 0, result.output
     assert execs
     assert (own / "index.ts").read_text() == "// mine\n"
-    assert "pi-sference package takes precedence" in result.output
+    assert "@sference/pi package takes precedence" in result.output
     assert json.loads(models_json.read_text())["providers"]["sference"] == {
         "baseUrl": "https://their-proxy.example/v1",
         "apiKey": "sk_theirs",

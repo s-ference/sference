@@ -13,11 +13,11 @@ permissions:
 
 jobs:
   publish-npm:
-    # The CLI launcher installs npm:pi-sference, so the package must exist
+    # The CLI launcher installs npm:@sference/pi, so the package must exist
     # before a CLI that installs it can be published.
     #
     # Auth is npm trusted publishing (OIDC, no NPM_TOKEN secret): the
-    # pi-sference package settings on npmjs.com must register this workflow
+    # @sference/pi package settings on npmjs.com must register this workflow
     # (GitHub Actions, org "s-ference", repo "sference", workflow filename
     # "publish-cli.yml", npm publish allowed), and package.json's
     # repository.url must match the repo. npm cannot configure a trusted
@@ -47,7 +47,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish pi-sference to npm
+      - name: Publish @sference/pi to npm
         if: github.ref_type == 'tag'
         working-directory: cli/sference_cli/pi_extension
         # npm detects the GitHub OIDC environment and mints a short-lived

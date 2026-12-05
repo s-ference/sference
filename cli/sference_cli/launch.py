@@ -226,18 +226,19 @@ def launch_claude_code(
     _exec(claude_bin, cmd, env)
 
 
-# The pi extension ships as the npm package `pi-sference`, published in
+# The pi extension ships as the npm package `@sference/pi` (the sference
+# npm organization's scope — unscoped packages cannot be org-owned), published in
 # lockstep with this CLI: same version number, released by the same
 # `cli-v<version>` tag. The launcher installs it without a version pin, so
 # `pi update --extensions` can move the extension forward independently of
 # this CLI (pi stores npm sources verbatim and identifies packages by name,
 # so the spec replaces any versioned declaration of the same package).
-PI_PACKAGE = "pi-sference"
+PI_PACKAGE = "@sference/pi"
 PI_PACKAGE_SPEC = f"npm:{PI_PACKAGE}"
 # Directory that pre-npm launchers (<= 0.7.0) bundled the extension into.
 # It still exists on machines that used them; the digest marker identifies
 # the copy this CLI wrote, which the launcher retires once the npm package
-# is pinned. Without the marker the directory is the user's own and is left
+# is declared. Without the marker the directory is the user's own and is left
 # alone (the extension's load guard keeps the two from double-registering).
 PI_LEGACY_EXTENSION_DIR = "sference"
 PI_EXTENSION_MARKER = ".sference-cli-managed"
@@ -296,7 +297,7 @@ def ensure_pi_extension(pi_bin: str) -> str:
     Returns "current" (the package is already declared), "installed"
     (declaration added or upgraded), or a "kept" variant when `pi install`
     failed and something already installed keeps serving pi: "kept-decl"
-    (an existing pi-sference declaration), "kept-local" (the legacy copy
+    (an existing @sference/pi declaration), "kept-local" (the legacy copy
     this CLI wrote) or "kept-user-local" (a directory the user maintains).
     Exits instead when the extension cannot be installed at all — pi would
     have no sference provider to run with.
