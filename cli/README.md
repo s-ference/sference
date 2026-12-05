@@ -130,7 +130,7 @@ sference responses tail --stream-id <stream_id>
 | `sference launch claude --enable-tool-search` | Set `ENABLE_TOOL_SEARCH=true` |
 | `sference launch claude -- -p "hi"` | Forward Claude Code flags/args after `--` |
 
-Requires only the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code). Every Claude Code model alias (opus/sonnet/haiku/fable, sub-agents) is pinned to the chosen model so no request goes out with a `claude-*` id. The default model accepts Claude Code's thinking-disabled request shape; the GLM-5.3 family does not (it always reasons), so pick it only for clients that send thinking. Device-flow credentials are refreshed at launch so long sessions start on a fresh 24 h token. `--no-anthropic` and `--proxy-port` are still accepted (hidden) as no-ops for older scripts.
+Requires only the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code). Every Claude Code model alias (opus/sonnet/haiku/fable, sub-agents) is pinned to the chosen model so no request goes out with a `claude-*` id. The default model accepts Claude Code's thinking-disabled request shape; the GLM-5.3 family does not (it always reasons), so pick it only for clients that send thinking. Device-flow credentials are refreshed at launch so long sessions start on a fresh 24 h token.
 
 All launchers fill their model picker from the live `GET /v1/models` catalog (text-generation models; Pi also gets decision models); aliases past their `retires_on` date are left out, since the API asks callers to migrate to the `alias_of` target.
 
