@@ -1,6 +1,6 @@
 [project]
 name = "sference-cli"
-version = "0.6.0"
+version = "0.7.0"
 description = "sference command-line interface"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -40,6 +40,13 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["sference_cli"]
+# The pi extension's dev files run from the repo (node --test, tsc), not the
+# wheel; pi loads only index.ts, lib/ and package.json from an install.
+exclude = [
+    "sference_cli/pi_extension/test",
+    "sference_cli/pi_extension/tsconfig.json",
+    "sference_cli/pi_extension/package-lock.json",
+]
 
 [tool.hatch.build.targets.sdist]
 include = ["sference_cli", "README.md"]

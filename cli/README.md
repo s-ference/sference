@@ -132,18 +132,33 @@ sference responses tail --stream-id <stream_id>
 
 Requires only the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code). Every Claude Code model alias (opus/sonnet/haiku/fable, sub-agents) is pinned to the chosen model so no request goes out with a `claude-*` id. The default model accepts Claude Code's thinking-disabled request shape; the GLM-5.3 family does not (it always reasons), so pick it only for clients that send thinking. Device-flow credentials are refreshed at launch so long sessions start on a fresh 24 h token.
 
-All launchers fill their model picker from the live `GET /v1/models` catalog (text-generation models only); aliases past their `retires_on` date are left out, since the API asks callers to migrate to the `alias_of` target.
+All launchers fill their model picker from the live `GET /v1/models` catalog (text-generation models; Pi also gets decision models); aliases past their `retires_on` date are left out, since the API asks callers to migrate to the `alias_of` target.
 
 #### `sference launch pi`
 
 | Command | Description |
 |---------|-------------|
-| `sference launch pi` | Launch Pi with Sference API routing (writes `~/.pi/agent/models.json`) |
-| `sference launch pi --dry-run` | Print provider config and command without launching Pi |
+| `sference launch pi` | Install or update the Sference pi extension, then launch Pi on Sference |
+| `sference launch pi --dry-run` | Print the plan and command without installing anything or launching Pi |
 | `sference launch pi --model zai-org/GLM-5.3` | Override catalog model |
 | `sference launch pi -- /path/to/project` | Forward Pi args after `sference launch pi` |
 
-Requires the [Pi CLI](https://pi.dev/docs) on `PATH`. Writes a `sference` provider block to `~/.pi/agent/models.json` using pi's `openai-responses` API (the Sference `/v1/responses` endpoint) with `baseUrl`, `apiKey`, and the full list of Sference-provided models (fetched live from `GET /v1/models`), then execs `pi --provider sference --model <id> --models sference/**`. The `--models sference/**` flag scopes pi's `/model` picker (and Ctrl+P cycling) to Sference models only, so other configured providers are hidden by default (`**` is required because Sference model ids contain a slash and `*` would match nothing). All catalog models appear in the picker; `--model` selects the active one. Reasoning is driven by pi's native `reasoning.effort` (no per-model thinking-format config needed). If the catalog fetch fails (offline), only the chosen model is registered. Uses `~/.sference/credentials.json` or `SFERENCE_API_KEY`. Default model: `deepseek-ai/DeepSeek-V4.1-Flash-1017` (override with `--model` or `SFERENCE_MODEL`).
+Requires the [Pi CLI](https://pi.dev/docs) on `PATH`. The launcher copies a Pi extension bundled with this CLI to `~/.pi/agent/extensions/sference/` (`PI_CODING_AGENT_DIR` is respected) and updates it whenever the bundled copy changes. It then execs `pi --provider sference --model <id> --models sference/**`. Because the extension stays installed, plain `pi` keeps working too. If that directory already holds an extension the CLI did not install, the launcher leaves it — and the user's own `models.json` `sference` keys — alone, and says so. The `--models sference/**` flag limits pi's `/model` picker and Ctrl+P cycling to Sference models (`**` because Sference model ids contain a slash). Default model: `deepseek-ai/DeepSeek-V4.1-Flash-1017`; override it with `--model` or `SFERENCE_MODEL`.
+
+What the extension does:
+
+- **Live catalog.** Chat and decision models come from `GET /v1/models`. Retired aliases are skipped. The catalog is stored in pi's models store, so startup is instant and works offline. It is fetched again once per pi process, and `/sference-refresh` fetches it on demand. The fetch is bounded (`SFERENCE_CATALOG_TIMEOUT_S`, 10 s) and a failed one backs off for a minute so a struggling API is not hammered; `/sference-refresh` ignores the backoff.
+- **Sign-in.** `/login sference` → "Sign in with an account" runs the same device flow as `sference auth login` (approve in the console; SSO applies). pi stores the login in its own `auth.json` and refreshes it. It is a separate grant from the CLI's, so the two never race each other's rotating refresh token. `SFERENCE_API_KEY` also works. Until pi has its own login, the launcher passes this CLI's credential as `SFERENCE_API_KEY`; a borrowed device sign-in expires within 24 h and is not refreshed inside pi.
+- **Chat** uses pi's `openai-responses` API (`/v1/responses`). The details:
+  - Reasoning effort comes from pi's thinking level, and `xhigh` and `max` are passed through.
+  - GLM-5.3 models always reason, so thinking "off" becomes the lowest effort instead of a 400.
+  - No `max_output_tokens` is sent. The server applies its 32768-token default to every model and fits it to the context window using the exact prompt length.
+  - Every request carries `max_queue_wait_s` (300 s, `SFERENCE_MAX_QUEUE_WAIT_S`) and a `prompt_cache_key`, which keeps the session on a warm worker.
+- **Decision models** use pi's native System One classifier adapter (`POST /v1/systemone`). In codemode, list them with `models.getAvailableOfType("classifier", "sference")` and call `models.classify(model, { state, questions })`. Extensions use `ctx.modelRegistry.classify()`. Image-capable models accept up to 4 PNG, JPEG or WebP images in the call's `images`.
+- **Tier and cost.** `/sference-tier [flex|priority|off]` sets `service_tier` for the session (no argument cycles off → flex → priority → off); set `SFERENCE_SERVICE_TIER=flex` or `=priority` to start on one. Flex discounts tokens (0.7×, `SFERENCE_FLEX_PRICE_FACTOR`) at lower scheduling priority; priority schedules ahead of default traffic at a premium (1.3×, `SFERENCE_PRIORITY_PRICE_FACTOR`). Priority must be enabled for your organization — requests from accounts without it are rejected, not downgraded. Message cost is recomputed at Sference's rates, including the catalog's off-peak discount for requests that arrive in its window: off-peak does not stack with flex (the lower factor wins) but multiplies with the priority premium. A tier is priced only when the response says it was actually served, matched to its own message by the response id (concurrent streams each price correctly).
+- **Upgrading.** While the bundled extension is the installed one, the launcher removes the static `sference` provider (model list and plaintext `apiKey`) that earlier launchers wrote to `models.json`. Your own keys such as `modelOverrides` stay, and they still apply on top of the extension's models.
+
+The extension's tests run with `npm install && npm test` in `cli/sference_cli/pi_extension` (Node 22.18 or later; the factory suites mock pi-ai with `mock.module`, which needs the devDependencies to resolve, and the `--experimental-test-module-mocks` flag the script passes). The devDependencies also pin the pi packages the extension typechecks against (`npm run typecheck`), so a newer pi is adopted deliberately.
 
 #### `sference launch codex`
 

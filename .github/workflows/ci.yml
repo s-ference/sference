@@ -40,3 +40,24 @@ jobs:
 
       - name: Run tests
         run: uv run pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install pi extension dev dependencies
+        # The factory tests mock pi-ai's classifier providers with mock.module,
+        # which needs the specifier to resolve; devDependencies pin the pi
+        # versions the extension compiles against (bump deliberately when
+        # adopting a newer pi).
+        working-directory: cli/sference_cli/pi_extension
+        run: npm install --no-package-lock
+
+      - name: Run pi extension tests
+        # Node strips the TypeScript types itself; the flag enables the module
+        # mocks that keep the classifier-path tests deterministic. Needs 22.18+.
+        run: node --experimental-test-module-mocks --test "cli/sference_cli/pi_extension/test/*.test.ts"
+
+      - name: Typecheck the pi extension
+        working-directory: cli/sference_cli/pi_extension
+        run: npm run typecheck

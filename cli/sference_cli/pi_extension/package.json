@@ -1,0 +1,25 @@
+{
+	"name": "pi-sference",
+	"private": true,
+	"description": "sference provider for pi: live /v1/models catalog (chat + decision models), SSO login, queue-wait tuning, flex tier and off-peak cost accounting. Installed and updated by `sference launch pi`.",
+	"type": "module",
+	"license": "Apache-2.0",
+	"keywords": ["pi-package", "pi-extension", "sference"],
+	"pi": {
+		"extensions": ["./index.ts"]
+	},
+	"scripts": {
+		"test": "node --experimental-test-module-mocks --test \"test/*.test.ts\"",
+		"typecheck": "tsc --noEmit"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@types/node": "^22.18.0",
+		"typescript": "~5.9.0"
+	}
+}
