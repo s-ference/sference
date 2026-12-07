@@ -44,6 +44,8 @@ examples-spark = [
 ]
 
 [tool.pytest.ini_options]
+# No __init__.py in the test folders: it makes same-named files share one module,
+# so one suite silently runs in place of the other.
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
