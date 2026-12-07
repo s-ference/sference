@@ -19,13 +19,11 @@ REACTIVE = cc.REACTIVE_KEY
 FAKE_KEY = "sk_test_sference_key"
 FAKE_JWT = "header.payload.signature"
 DEFAULT_MODEL = launch_mod.DEFAULT_MODEL
-# The contract's create-API-key reply; tests/test_contract.py validates it.
+# /control is not in the public contract, so this reply can't be validated against it
+# and lives outside fixtures/.
 PROVISIONED = json.loads(
     (
-        Path(__file__).resolve().parent
-        / "fixtures"
-        / "ControlV1AuthApiKeysCreateApiKey"
-        / "201.json"
+        Path(__file__).resolve().parent / "control_fixtures" / "create_api_key.json"
     ).read_text(encoding="utf-8")
 )
 
