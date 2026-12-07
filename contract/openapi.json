@@ -44,43 +44,10 @@
         "deprecated": false
       }
     },
-    "/v1/health/ready": {
-      "get": {
-        "summary": "Ready",
-        "operationId": "V1HealthReadyReady",
-        "responses": {
-          "200": {
-            "description": "Request fulfilled, document follows",
-            "headers": {},
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "deprecated": false
-      },
-      "head": {
-        "summary": "ReadyHead",
-        "operationId": "V1HealthReadyReadyHead",
-        "responses": {
-          "200": {
-            "description": "Request fulfilled, document follows",
-            "headers": {}
-          }
-        },
-        "deprecated": false
-      }
-    },
     "/v1/auth/me": {
       "get": {
-        "summary": "Me",
+        "summary": "Get the key's user",
+        "description": "The account the API key belongs to: its email (`username`) and role. A quick way to check a key works.",
         "operationId": "V1AuthMeMe",
         "responses": {
           "200": {
@@ -93,9 +60,27 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/oauth/device_code": {
@@ -241,7 +226,8 @@
     },
     "/v1/batches/{batch_id}/cancel": {
       "post": {
-        "summary": "CancelBatch",
+        "summary": "Cancel a batch",
+        "description": "Cancel the rows that have not finished. Rows that already completed keep their results and are billed; download them from the results endpoints.",
         "operationId": "V1BatchesBatchIdCancelCancelBatch",
         "parameters": [
           {
@@ -268,50 +254,51 @@
             }
           },
           "400": {
-            "description": "Bad request syntax or unsupported method",
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "status_code": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "extra": {
-                      "additionalProperties": {},
-                      "type": [
-                        "null",
-                        "object",
-                        "array"
-                      ]
-                    }
-                  },
-                  "type": "object",
-                  "required": [
-                    "detail",
-                    "status_code"
-                  ],
-                  "description": "Validation Exception",
-                  "examples": [
-                    {
-                      "status_code": 400,
-                      "detail": "Bad Request",
-                      "extra": {}
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/batches": {
       "get": {
-        "summary": "ListBatches",
+        "summary": "List batches",
+        "description": "The batches created by the key's user, with each batch's status and usage so far.",
         "operationId": "V1BatchesListBatches",
         "responses": {
           "200": {
@@ -324,12 +311,31 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       },
       "post": {
-        "summary": "CreateBatch",
+        "summary": "Create a batch",
+        "description": "Queue inference rows that share one model, to finish within the completion window at the batch rate. Send an `Idempotency-Key` header to make retries safe: a retry with the same key returns the batch the first call created.",
         "operationId": "V1BatchesCreateBatch",
         "parameters": [
           {
@@ -372,50 +378,61 @@
             }
           },
           "400": {
-            "description": "Bad request syntax or unsupported method",
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "status_code": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "extra": {
-                      "additionalProperties": {},
-                      "type": [
-                        "null",
-                        "object",
-                        "array"
-                      ]
-                    }
-                  },
-                  "type": "object",
-                  "required": [
-                    "detail",
-                    "status_code"
-                  ],
-                  "description": "Validation Exception",
-                  "examples": [
-                    {
-                      "status_code": 400,
-                      "detail": "Bad Request",
-                      "extra": {}
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Insufficient credit or spending limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key's role or team policy does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/batches/{batch_id}": {
       "get": {
-        "summary": "GetBatch",
+        "summary": "Get a batch",
+        "description": "One batch's status, row count and token and cost totals so far.",
         "operationId": "V1BatchesBatchIdGetBatch",
         "parameters": [
           {
@@ -442,50 +459,51 @@
             }
           },
           "400": {
-            "description": "Bad request syntax or unsupported method",
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "status_code": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "extra": {
-                      "additionalProperties": {},
-                      "type": [
-                        "null",
-                        "object",
-                        "array"
-                      ]
-                    }
-                  },
-                  "type": "object",
-                  "required": [
-                    "detail",
-                    "status_code"
-                  ],
-                  "description": "Validation Exception",
-                  "examples": [
-                    {
-                      "status_code": 400,
-                      "detail": "Bad Request",
-                      "extra": {}
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/batches/{batch_id}/results": {
       "get": {
-        "summary": "GetResults",
+        "summary": "Get batch results",
+        "description": "Per-row outcomes as JSON. `results` is null until the batch is completed or failed.",
         "operationId": "V1BatchesBatchIdResultsGetResults",
         "parameters": [
           {
@@ -512,50 +530,51 @@
             }
           },
           "400": {
-            "description": "Bad request syntax or unsupported method",
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "status_code": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "extra": {
-                      "additionalProperties": {},
-                      "type": [
-                        "null",
-                        "object",
-                        "array"
-                      ]
-                    }
-                  },
-                  "type": "object",
-                  "required": [
-                    "detail",
-                    "status_code"
-                  ],
-                  "description": "Validation Exception",
-                  "examples": [
-                    {
-                      "status_code": 400,
-                      "detail": "Bad Request",
-                      "extra": {}
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/batches/{batch_id}/results.jsonl": {
       "get": {
-        "summary": "GetResultsJsonl",
+        "summary": "Download batch results (JSONL)",
+        "description": "One JSON line per row, as a file download. With zero data retention, each row's content is served once, on the first download after the batch finishes.",
         "operationId": "V1BatchesBatchIdResultsJsonlGetResultsJsonl",
         "parameters": [
           {
@@ -582,50 +601,51 @@
             }
           },
           "400": {
-            "description": "Bad request syntax or unsupported method",
+            "description": "Bad request",
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "status_code": {
-                      "type": "integer"
-                    },
-                    "detail": {
-                      "type": "string"
-                    },
-                    "extra": {
-                      "additionalProperties": {},
-                      "type": [
-                        "null",
-                        "object",
-                        "array"
-                      ]
-                    }
-                  },
-                  "type": "object",
-                  "required": [
-                    "detail",
-                    "status_code"
-                  ],
-                  "description": "Validation Exception",
-                  "examples": [
-                    {
-                      "status_code": 400,
-                      "detail": "Bad Request",
-                      "extra": {}
-                    }
-                  ]
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/billing/balance": {
       "get": {
-        "summary": "GetBalance",
+        "summary": "Get credit balance",
+        "description": "The team's credit balance and billing mode. Cheaper than the summary: no usage totals.",
         "operationId": "V1BillingBalanceGetBalance",
         "responses": {
           "200": {
@@ -638,14 +658,33 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/billing/summary": {
       "get": {
-        "summary": "GetSummary",
+        "summary": "Get billing summary",
+        "description": "Usage cost over the last `days` days, by model, plus the team's credit balance. Team admins see the whole team's usage; other members see their own.",
         "operationId": "V1BillingSummaryGetSummary",
         "parameters": [
           {
@@ -655,8 +694,10 @@
               "type": "integer",
               "maximum": 365.0,
               "minimum": 1.0,
+              "description": "Number of days to look back",
               "default": 30
             },
+            "description": "Number of days to look back",
             "required": false,
             "deprecated": false,
             "allowEmptyValue": false,
@@ -684,14 +725,33 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/billing/transactions": {
       "get": {
-        "summary": "GetTransactions",
+        "summary": "List credit transactions",
+        "description": "The team's credit ledger, newest first: top-ups, usage debits, adjustments and refunds. Team admins only.",
         "operationId": "V1BillingTransactionsGetTransactions",
         "parameters": [
           {
@@ -701,8 +761,10 @@
               "type": "integer",
               "maximum": 100.0,
               "minimum": 1.0,
+              "description": "Entries per page",
               "default": 25
             },
+            "description": "Entries per page",
             "required": false,
             "deprecated": false,
             "allowEmptyValue": false,
@@ -719,8 +781,10 @@
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "`next_starting_after` from the previous page"
             },
+            "description": "`next_starting_after` from the previous page",
             "required": false,
             "deprecated": false,
             "allowEmptyValue": false,
@@ -748,14 +812,43 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key's role or team policy does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/responses/{response_id}": {
       "get": {
-        "summary": "GetResponse",
+        "summary": "Get a response",
+        "description": "One response by id: its status and, once finished, its output and usage.",
         "operationId": "V1ResponsesResponseIdGetResponse",
         "parameters": [
           {
@@ -912,10 +1005,19 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       },
       "delete": {
-        "summary": "CancelResponse",
+        "summary": "Cancel a response",
+        "description": "Cancel a response that has not finished and return it. 404 when it is unknown or already finished.",
         "operationId": "V1ResponsesResponseIdCancelResponse",
         "parameters": [
           {
@@ -1072,12 +1174,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/responses": {
       "get": {
-        "summary": "ListResponses",
+        "summary": "List responses",
+        "description": "The caller's most recent responses, newest first.",
         "operationId": "V1ResponsesListResponses",
         "parameters": [
           {
@@ -1254,10 +1365,19 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       },
       "post": {
-        "summary": "CreateResponse",
+        "summary": "Create a response",
+        "description": "OpenAI-compatible Responses API. Set `stream: true` for server-sent events, or `background: true` to return at once and poll `GET /v1/responses/{response_id}`.",
         "operationId": "V1ResponsesCreateResponse",
         "parameters": [
           {
@@ -1436,12 +1556,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/responses/events": {
       "get": {
-        "summary": "ListResponseEvents",
+        "summary": "List response events",
+        "description": "Completion events for the caller's responses, optionally for one stream.",
         "operationId": "V1ResponsesEventsListResponseEvents",
         "parameters": [
           {
@@ -1666,12 +1795,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/chat/completions": {
       "post": {
-        "summary": "CreateChatCompletion",
+        "summary": "Create a chat completion",
+        "description": "OpenAI-compatible Chat Completions. Set `stream: true` for server-sent events. Send an `Idempotency-Key` header to make retries safe.",
         "operationId": "V1ChatCompletionsCreateChatCompletion",
         "parameters": [
           {
@@ -1851,12 +1989,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/embeddings": {
       "post": {
-        "summary": "CreateEmbedding",
+        "summary": "Create embeddings",
+        "description": "OpenAI-compatible embeddings. Served on dedicated deployments only, not the public catalog.",
         "operationId": "V1EmbeddingsCreateEmbedding",
         "requestBody": {
           "content": {
@@ -2012,122 +2159,21 @@
             }
           }
         },
-        "deprecated": false
-      }
-    },
-    "/v1/systemone": {
-      "post": {
-        "summary": "SystemOne",
-        "operationId": "createSystemOneDecision",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DecisionRequest"
-              }
-            }
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
           },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Request fulfilled, document follows",
-            "headers": {},
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DecisionResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid decision input or unsupported model",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "402": {
-            "description": "Insufficient credit or spending limit reached",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account policy forbids this model",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Request body exceeds 13 MiB",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "Invalid response or worker misconfiguration; no charge",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Capacity shed (Retry-After; no worker, admission or billing capacity) or worker/billing temporarily unavailable; no charge",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "504": {
-            "description": "Decision deadline exceeded; no charge",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
+          {
+            "headerApiKey": []
           }
-        },
-        "deprecated": false
+        ]
       }
     },
     "/v1/decisions": {
       "post": {
-        "summary": "Decide",
+        "summary": "Create a decision",
+        "description": "Answer up to 64 choice, score or yes/no questions about one input in a single realtime call, with a probability for every option. Billed on input tokens only.",
         "operationId": "createDecision",
         "requestBody": {
           "content": {
@@ -2232,12 +2278,140 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
+      }
+    },
+    "/v1/systemone": {
+      "post": {
+        "summary": "Create a decision (System One)",
+        "description": "The same as `POST /v1/decisions`, at the path System One clients call.",
+        "operationId": "createSystemOneDecision",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid decision input or unsupported model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Insufficient credit or spending limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Account policy forbids this model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 13 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Invalid response or worker misconfiguration; no charge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Capacity shed (Retry-After; no worker, admission or billing capacity) or worker/billing temporarily unavailable; no charge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Decision deadline exceeded; no charge",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/messages": {
       "post": {
-        "summary": "CreateMessage",
+        "summary": "Create a message",
+        "description": "Anthropic-compatible Messages API, for Claude Code and the Anthropic SDKs. Set `stream: true` for server-sent events. Errors use the Anthropic error shape.",
         "operationId": "V1MessagesCreateMessage",
         "parameters": [
           {
@@ -2445,12 +2619,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/models": {
       "get": {
-        "summary": "ListModels",
+        "summary": "List models",
+        "description": "The serverless catalog with each model's capabilities, context size and pricing. No key is needed for the public catalog; with a key you also see your private models and your team's prices. Send `anthropic-version` for the Anthropic list shape.",
         "operationId": "V1ModelsListModels",
         "responses": {
           "200": {
@@ -2710,7 +2893,16 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          },
+          {}
+        ]
       }
     },
     "/v1/streams": {
@@ -2730,7 +2922,15 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       },
       "post": {
         "summary": "CreateStream",
@@ -2796,7 +2996,15 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/streams/{stream_id}": {
@@ -2866,7 +3074,15 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       },
       "patch": {
         "summary": "PatchStream",
@@ -2944,12 +3160,21 @@
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/usage/by-key": {
       "get": {
-        "summary": "GetByKey",
+        "summary": "Get usage by API key",
+        "description": "Spend per API key, plus the same rows rolled up by key tag. Team admins see the team's keys, department heads their department's, other members their own.",
         "operationId": "V1UsageByKeyGetByKey",
         "parameters": [
           {
@@ -3030,14 +3255,33 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/usage/daily": {
       "get": {
-        "summary": "GetDaily",
+        "summary": "Get daily usage",
+        "description": "Usage per day and model, scoped like the usage summary.",
         "operationId": "V1UsageDailyGetDaily",
         "parameters": [
           {
@@ -3099,14 +3343,33 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     },
     "/v1/usage/summary": {
       "get": {
-        "summary": "GetSummary",
+        "summary": "Get usage summary",
+        "description": "Token, request and cost totals over the window, by model. Team admins see the team, department heads their department, other members their own usage.",
         "operationId": "V1UsageSummaryGetSummary",
         "parameters": [
           {
@@ -3168,32 +3431,27 @@
                 }
               }
             }
-          }
-        },
-        "deprecated": false
-      }
-    },
-    "/public/v1/webhooks/stripe": {
-      "post": {
-        "summary": "StripeWebhook",
-        "operationId": "PublicV1WebhooksStripeStripeWebhook",
-        "responses": {
-          "201": {
-            "description": "Document created, URL follows",
-            "headers": {},
+          },
+          "401": {
+            "description": "Missing or invalid API key",
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/ApiErrorResponse"
                 }
               }
             }
           }
         },
-        "deprecated": false
+        "deprecated": false,
+        "security": [
+          {
+            "bearerApiKey": []
+          },
+          {
+            "headerApiKey": []
+          }
+        ]
       }
     }
   },
@@ -3542,16 +3800,20 @@
         "properties": {
           "type": {
             "type": "string",
+            "description": "Error type URI (RFC 9457); usually `about:blank`.",
             "default": "about:blank"
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Short summary of the error class."
           },
           "status": {
-            "type": "integer"
+            "type": "integer",
+            "description": "HTTP status code."
           },
           "detail": {
-            "type": "string"
+            "type": "string",
+            "description": "What went wrong with this request."
           }
         },
         "type": "object",
@@ -3603,7 +3865,8 @@
             "items": {
               "$ref": "#/components/schemas/BatchResponse"
             },
-            "type": "array"
+            "type": "array",
+            "description": "The caller's batches."
           }
         },
         "type": "object",
@@ -3615,7 +3878,8 @@
       "BatchResponse": {
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Batch id."
           },
           "status": {
             "type": "string",
@@ -3625,20 +3889,25 @@
               "completed",
               "failed",
               "cancelled"
-            ]
+            ],
+            "description": "`pending`, `running`, `completed`, `failed` or `cancelled`."
           },
           "window": {
             "type": "string",
-            "const": "24h"
+            "const": "24h",
+            "description": "Completion window."
           },
           "request_count": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Rows in the batch."
           },
           "created_at": {
-            "type": "string"
+            "type": "string",
+            "description": "When the batch was created (ISO 8601)."
           },
           "updated_at": {
-            "type": "string"
+            "type": "string",
+            "description": "When the batch last changed (ISO 8601)."
           },
           "completed_at": {
             "oneOf": [
@@ -3648,22 +3917,27 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "When the batch finished (ISO 8601); null until then."
           },
           "total_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens so far.",
             "default": 0
           },
           "total_completion_tokens": {
             "type": "integer",
+            "description": "Output tokens so far.",
             "default": 0
           },
           "total_tokens": {
             "type": "integer",
+            "description": "Input plus output tokens.",
             "default": 0
           },
           "total_cost_micros": {
             "type": "integer",
+            "description": "Cost so far in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -3681,7 +3955,8 @@
       "BatchResultsResponse": {
         "properties": {
           "batch_id": {
-            "type": "string"
+            "type": "string",
+            "description": "Batch id."
           },
           "status": {
             "type": "string",
@@ -3691,7 +3966,8 @@
               "completed",
               "failed",
               "cancelled"
-            ]
+            ],
+            "description": "The batch's status."
           },
           "output_url": {
             "oneOf": [
@@ -3701,7 +3977,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Always null; download results from `results.jsonl`."
           },
           "completed_at": {
             "oneOf": [
@@ -3711,7 +3988,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "When the batch finished (ISO 8601); null until then."
           },
           "results": {
             "oneOf": [
@@ -3739,10 +4017,12 @@
       "BillingBalanceResponse": {
         "properties": {
           "credit_balance_micros": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Current credit balance in millionths of a US dollar. Negative when overdrawn."
           },
           "billing_mode": {
             "type": "string",
+            "description": "`prepaid` (usage draws down credits) or `postpaid` (usage is invoiced after the fact).",
             "default": "prepaid"
           }
         },
@@ -3755,30 +4035,38 @@
       "BillingModelSummary": {
         "properties": {
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "Model id."
           },
           "service_tier": {
             "type": "string",
+            "description": "Tier the requests were served at: `default`, `flex` or `priority`.",
             "default": "default"
           },
           "prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "total_requests": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "cost_micros": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Cost in millionths of a US dollar."
           },
           "pricing": {
             "oneOf": [
@@ -3788,7 +4076,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Always null; prices are on `GET /v1/models`."
           }
         },
         "type": "object",
@@ -3805,32 +4094,41 @@
       "BillingSummary": {
         "properties": {
           "days": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Window length in days."
           },
           "total_prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "total_completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "total_cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "total_requests": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "estimated_cost_micros": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Usage cost in millionths of a US dollar."
           },
           "credit_balance_micros": {
-            "type": "integer"
+            "type": "integer",
+            "description": "The team's current credit balance in millionths of a US dollar."
           },
           "billing_mode": {
             "type": "string",
+            "description": "`prepaid` (usage draws down credits) or `postpaid` (usage is invoiced after the fact).",
             "default": "prepaid"
           }
         },
@@ -3844,7 +4142,8 @@
           "total_requests",
           "total_tokens"
         ],
-        "title": "BillingSummary"
+        "title": "BillingSummary",
+        "description": "Totals over the window."
       },
       "BillingSummaryResponse": {
         "properties": {
@@ -3855,7 +4154,8 @@
             "items": {
               "$ref": "#/components/schemas/BillingModelSummary"
             },
-            "type": "array"
+            "type": "array",
+            "description": "The same usage split by model and service tier."
           }
         },
         "type": "object",
@@ -3869,12 +4169,14 @@
         "properties": {
           "supported": {
             "type": "boolean",
+            "description": "Whether the model supports this.",
             "default": false
           }
         },
         "type": "object",
         "required": [],
-        "title": "CapabilityFlag"
+        "title": "CapabilityFlag",
+        "description": "Images in the input."
       },
       "ChatCompletionCreateRequest": {
         "properties": {
@@ -4106,7 +4408,7 @@
                 "type": "null"
               }
             ],
-            "description": "Processing tier for the request. `\"flex\"` selects flex processing (beta) on flex-enabled accounts: discounted tokens in exchange for lower scheduling priority and best-effort completion \u2014 the request may queue significantly longer than default-tier requests, so raise your client timeout accordingly. A flex request that cannot complete in time fails with 408 (OpenAI SDKs retry it automatically). `\"priority\"` is served ahead of default-tier requests in the scheduler and engine queues and is billed at a premium; it is available to standard organizations and is not available in batch request bodies. A priority request from a reseller organization is rejected with 400. The remaining accepted values (`auto`, `default`, `scale`) are served at the default tier. Responses echo the tier actually served in `service_tier`."
+            "description": "Processing tier for the request. `\"flex\"` selects flex processing (beta): discounted tokens in exchange for lower scheduling priority and best-effort completion \u2014 the request may queue significantly longer than default-tier requests, so raise your client timeout accordingly. A flex request that cannot complete in time fails with 408 (OpenAI SDKs retry it automatically). `\"priority\"` is served ahead of default-tier requests in the scheduler and engine queues and is billed at a premium; it is available to standard organizations and is not available in batch request bodies. A priority request from a reseller organization is rejected with 400. The remaining accepted values (`auto`, `default`, `scale`) are served at the default tier. Responses echo the tier actually served in `service_tier`."
           },
           "max_queue_wait_s": {
             "oneOf": [
@@ -4203,18 +4505,21 @@
             "const": "choice"
           },
           "choice": {
-            "type": "string"
+            "type": "string",
+            "description": "The most likely label."
           },
           "confidence": {
             "type": "number",
             "maximum": 1.0,
-            "minimum": 0.0
+            "minimum": 0.0,
+            "description": "Probability of `choice`."
           },
           "probabilities": {
             "additionalProperties": {
               "type": "number"
             },
-            "type": "object"
+            "type": "object",
+            "description": "Probability of every label."
           }
         },
         "type": "object",
@@ -4233,13 +4538,15 @@
             "const": "choice"
           },
           "instructions": {
+            "description": "Optional framing for the question: text or any JSON value.",
             "default": ""
           },
           "criteria": {
             "additionalProperties": {},
             "type": "object",
             "maxProperties": 256,
-            "minProperties": 1
+            "minProperties": 1,
+            "description": "1-256 labels, each mapped to a description of when it applies."
           }
         },
         "type": "object",
@@ -4321,41 +4628,52 @@
       "DailyUsage": {
         "properties": {
           "date": {
-            "type": "string"
+            "type": "string",
+            "description": "Day (YYYY-MM-DD, UTC)."
           },
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "Model id."
           },
           "prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "request_count": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           },
           "input_cost_micros": {
             "type": "integer",
+            "description": "Part of `cost_micros` for uncached input tokens.",
             "default": 0
           },
           "cached_cost_micros": {
             "type": "integer",
+            "description": "Part of `cost_micros` for cached input tokens.",
             "default": 0
           },
           "output_cost_micros": {
             "type": "integer",
+            "description": "Part of `cost_micros` for output tokens.",
             "default": 0
           }
         },
@@ -4369,6 +4687,34 @@
           "total_tokens"
         ],
         "title": "DailyUsage"
+      },
+      "DecisionAsset": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "image",
+            "default": "image"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpg",
+              "jpeg"
+            ]
+          },
+          "data_base64": {
+            "type": "string",
+            "maxLength": 5592408,
+            "minLength": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "data_base64",
+          "format"
+        ],
+        "title": "DecisionAsset"
       },
       "DecisionImage": {
         "properties": {
@@ -4398,9 +4744,12 @@
           "model": {
             "type": "string",
             "maxLength": 128,
-            "minLength": 1
+            "minLength": 1,
+            "description": "A model with the `decisions` modality, such as `Cloudflare/clef`."
           },
-          "state": {},
+          "state": {
+            "description": "The input to decide about: text or any JSON value."
+          },
           "questions": {
             "additionalProperties": {
               "oneOf": [
@@ -4417,7 +4766,8 @@
             },
             "type": "object",
             "maxProperties": 64,
-            "minProperties": 1
+            "minProperties": 1,
+            "description": "1-64 named questions, all answered in this call. The answers use the same names."
           },
           "images": {
             "items": {
@@ -4436,6 +4786,21 @@
             "type": "array",
             "maxItems": 4,
             "description": "Embedded PNG/JPEG/WebP images placed before state: up to 4 images, 4 MiB and 16 megapixels each, 8 MiB total decoded. Request body limit: 13 MiB. No remote URLs. The worker applies EXIF orientation and downscales to at most 2,097,152 pixels before inference."
+          },
+          "assets": {
+            "oneOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/DecisionAsset"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxProperties": 4,
+            "description": "System One compatible alternative to images: up to 4 PNG/JPEG images keyed by a reference string that appears in state, instructions, or criteria. Every image is placed before state, in order of first reference, and each reference reads [image N] in its place. The limits of images apply. Send images or assets, not both. Multipart uploads (part) are not supported."
           }
         },
         "type": "object",
@@ -4449,7 +4814,8 @@
       "DecisionResponse": {
         "properties": {
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "The model that answered."
           },
           "answers": {
             "additionalProperties": {
@@ -4465,7 +4831,8 @@
                 }
               ]
             },
-            "type": "object"
+            "type": "object",
+            "description": "One answer per question, under the question's name."
           },
           "usage": {
             "$ref": "#/components/schemas/DecisionUsage"
@@ -4483,11 +4850,13 @@
         "properties": {
           "input_tokens": {
             "type": "integer",
-            "exclusiveMinimum": 0.0
+            "exclusiveMinimum": 0.0,
+            "description": "Billed input tokens, the rendered questions included."
           },
           "output_tokens": {
             "type": "integer",
             "const": 0,
+            "description": "Always 0: decisions generate no text.",
             "default": 0
           }
         },
@@ -4495,7 +4864,8 @@
         "required": [
           "input_tokens"
         ],
-        "title": "DecisionUsage"
+        "title": "DecisionUsage",
+        "description": "Token usage."
       },
       "DeviceCodeRequest": {
         "properties": {
@@ -4671,17 +5041,21 @@
       "LedgerEntryItem": {
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Entry id."
           },
           "created_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the entry was recorded."
           },
           "type": {
-            "type": "string"
+            "type": "string",
+            "description": "`top_up`, `usage_debit`, `adjustment` or `refund`."
           },
           "amount_micros": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Amount in millionths of a US dollar. Top-ups, refunds and adjustments are signed (negative removes credit); a `usage_debit` is positive and is subtracted from the balance."
           },
           "balance_after_micros": {
             "oneOf": [
@@ -4691,10 +5065,12 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Balance after this entry; null when not recorded."
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "What the entry is for."
           },
           "external_provider": {
             "oneOf": [
@@ -4704,7 +5080,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Payment system behind the entry, such as `stripe` or `bank_transfer`."
           },
           "external_payment_id": {
             "oneOf": [
@@ -4714,7 +5091,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The payment's id in that system."
           }
         },
         "type": "object",
@@ -4733,7 +5111,8 @@
             "items": {
               "$ref": "#/components/schemas/LedgerEntryItem"
             },
-            "type": "array"
+            "type": "array",
+            "description": "Entries, newest first."
           },
           "next_starting_after": {
             "oneOf": [
@@ -4743,7 +5122,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Pass as `starting_after` for the next page; null on the last page."
           }
         },
         "type": "object",
@@ -4774,7 +5154,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Embedding size, for embedding models; null otherwise."
           }
         },
         "type": "object",
@@ -4784,30 +5165,38 @@
       "ModelUsageSummary": {
         "properties": {
           "model": {
-            "type": "string"
+            "type": "string",
+            "description": "Model id."
           },
           "service_tier": {
             "type": "string",
+            "description": "Tier the requests were served at: `default`, `flex` or `priority`.",
             "default": "default"
           },
           "total_prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "total_completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "total_cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "total_requests": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "total_cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -4830,7 +5219,8 @@
           "noul": {
             "type": "number",
             "maximum": 1.0,
-            "minimum": 0.0
+            "minimum": 0.0,
+            "description": "Probability that the answer is yes."
           }
         },
         "type": "object",
@@ -4847,6 +5237,7 @@
             "const": "noul"
           },
           "instructions": {
+            "description": "Optional framing for the question: text or any JSON value.",
             "default": ""
           },
           "criteria": {
@@ -4858,7 +5249,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Optional descriptions of what counts as `\"true\"` and `\"false\"`."
           }
         },
         "type": "object",
@@ -5151,7 +5543,7 @@
                 "type": "null"
               }
             ],
-            "description": "Processing tier for the request. `\"flex\"` selects flex processing (beta) on flex-enabled accounts: discounted tokens in exchange for lower scheduling priority and best-effort completion \u2014 the request may queue significantly longer than default-tier requests, so raise your client timeout accordingly, or use `background: true` and poll. `\"priority\"` is served ahead of default-tier requests in the scheduler and engine queues and is billed at a premium; it is available to standard organizations, and a priority request from a reseller organization is rejected with 400. The remaining accepted values (`auto`, `default`, `scale`) are served at the default tier. Responses echo the tier actually served in `service_tier`."
+            "description": "Processing tier for the request. `\"flex\"` selects flex processing (beta): discounted tokens in exchange for lower scheduling priority and best-effort completion \u2014 the request may queue significantly longer than default-tier requests, so raise your client timeout accordingly, or use `background: true` and poll. `\"priority\"` is served ahead of default-tier requests in the scheduler and engine queues and is billed at a premium; it is available to standard organizations, and a priority request from a reseller organization is rejected with 400. The remaining accepted values (`auto`, `default`, `scale`) are served at the default tier. Responses echo the tier actually served in `service_tier`."
           },
           "max_queue_wait_s": {
             "oneOf": [
@@ -5630,22 +6022,26 @@
           },
           "score": {
             "type": "number",
-            "minimum": 0.0
+            "minimum": 0.0,
+            "description": "Expected level: the probability-weighted mean of the 0-based level indexes."
           },
           "confidence": {
             "type": "number",
             "maximum": 1.0,
-            "minimum": 0.0
+            "minimum": 0.0,
+            "description": "Probability of the most likely level."
           },
           "legend": {
             "additionalProperties": {},
-            "type": "object"
+            "type": "object",
+            "description": "Level index (as a string) to the level you sent."
           },
           "probabilities": {
             "additionalProperties": {
               "type": "number"
             },
-            "type": "object"
+            "type": "object",
+            "description": "Probability of every level, by index."
           }
         },
         "type": "object",
@@ -5665,13 +6061,15 @@
             "const": "score"
           },
           "instructions": {
+            "description": "Optional framing for the question: text or any JSON value.",
             "default": ""
           },
           "criteria": {
             "items": {},
             "type": "array",
             "maxItems": 256,
-            "minItems": 1
+            "minItems": 1,
+            "description": "1-256 ordered levels, lowest first."
           }
         },
         "type": "object",
@@ -6050,6 +6448,7 @@
         "properties": {
           "supported": {
             "type": "boolean",
+            "description": "Whether the model can reason before answering.",
             "default": false
           },
           "types": {
@@ -6058,7 +6457,8 @@
         },
         "type": "object",
         "required": [],
-        "title": "ThinkingCapability"
+        "title": "ThinkingCapability",
+        "description": "Reasoning (thinking)."
       },
       "ThinkingCapabilityTypes": {
         "properties": {
@@ -6071,18 +6471,22 @@
         },
         "type": "object",
         "required": [],
-        "title": "ThinkingCapabilityTypes"
+        "title": "ThinkingCapabilityTypes",
+        "description": "Which `thinking` request types it accepts."
       },
       "UsageByKeyItem": {
         "properties": {
           "api_key_id": {
-            "type": "string"
+            "type": "string",
+            "description": "API key id."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "description": "The key's name."
           },
           "prefix": {
-            "type": "string"
+            "type": "string",
+            "description": "The key's visible prefix, to tell keys apart."
           },
           "tag": {
             "oneOf": [
@@ -6092,10 +6496,12 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The key's tag, if it has one."
           },
           "owner_email": {
-            "type": "string"
+            "type": "string",
+            "description": "Email of the member who owns the key."
           },
           "department_id": {
             "oneOf": [
@@ -6105,10 +6511,12 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The owner's department, if any."
           },
           "revoked": {
             "type": "boolean",
+            "description": "Whether the key has been revoked.",
             "default": false
           },
           "last_used_at": {
@@ -6120,18 +6528,22 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "When the key was last used; null if never."
           },
           "requests": {
             "type": "integer",
+            "description": "Requests made with the key.",
             "default": 0
           },
           "total_tokens": {
             "type": "integer",
+            "description": "Input plus output tokens.",
             "default": 0
           },
           "cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -6148,23 +6560,27 @@
         "properties": {
           "period_start": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "Start of the period."
           },
           "period_end": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "End of the period."
           },
           "items": {
             "items": {
               "$ref": "#/components/schemas/UsageByKeyItem"
             },
-            "type": "array"
+            "type": "array",
+            "description": "One row per API key."
           },
           "by_tag": {
             "items": {
               "$ref": "#/components/schemas/UsageByTagItem"
             },
-            "type": "array"
+            "type": "array",
+            "description": "The same spend rolled up by key tag."
           }
         },
         "type": "object",
@@ -6178,22 +6594,27 @@
       "UsageByTagItem": {
         "properties": {
           "tag": {
-            "type": "string"
+            "type": "string",
+            "description": "Key tag."
           },
           "keys": {
             "type": "integer",
+            "description": "Number of keys with the tag.",
             "default": 0
           },
           "requests": {
             "type": "integer",
+            "description": "Requests made with those keys.",
             "default": 0
           },
           "total_tokens": {
             "type": "integer",
+            "description": "Input plus output tokens.",
             "default": 0
           },
           "cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -6209,7 +6630,8 @@
             "items": {
               "$ref": "#/components/schemas/DailyUsage"
             },
-            "type": "array"
+            "type": "array",
+            "description": "One row per day and model."
           }
         },
         "type": "object",
@@ -6221,23 +6643,29 @@
       "UsageSummary": {
         "properties": {
           "total_prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "total_completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "total_cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "total_requests": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "total_cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -6248,7 +6676,8 @@
           "total_requests",
           "total_tokens"
         ],
-        "title": "UsageSummary"
+        "title": "UsageSummary",
+        "description": "Totals over the window."
       },
       "UsageSummaryResponse": {
         "properties": {
@@ -6259,13 +6688,15 @@
             "items": {
               "$ref": "#/components/schemas/ModelUsageSummary"
             },
-            "type": "array"
+            "type": "array",
+            "description": "The same usage split by model and service tier."
           },
           "by_user": {
             "items": {
               "$ref": "#/components/schemas/UserUsageSummary"
             },
             "type": "array",
+            "description": "Per-member totals, for a team admin viewing the whole team; empty otherwise.",
             "default": []
           }
         },
@@ -6279,10 +6710,12 @@
       "UserResponse": {
         "properties": {
           "username": {
-            "type": "string"
+            "type": "string",
+            "description": "The account's email address."
           },
           "role": {
-            "type": "string"
+            "type": "string",
+            "description": "Account role: `user` or `admin`."
           }
         },
         "type": "object",
@@ -6302,26 +6735,33 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The member's user id; null when the owner is unknown."
           },
           "total_prompt_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input tokens, cached ones included."
           },
           "total_completion_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Output tokens."
           },
           "total_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Input plus output tokens."
           },
           "total_cached_prompt_tokens": {
             "type": "integer",
+            "description": "Input tokens read from the prompt cache.",
             "default": 0
           },
           "total_requests": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Requests served."
           },
           "total_cost_micros": {
             "type": "integer",
+            "description": "Cost in millionths of a US dollar.",
             "default": 0
           }
         },
@@ -6337,7 +6777,8 @@
       "V1ModelItemResponse": {
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "description": "Model id to send as `model`."
           },
           "object": {
             "type": "string",
@@ -6345,14 +6786,16 @@
             "default": "model"
           },
           "created": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Unix timestamp. Not the release date; see `released`."
           },
           "owned_by": {
             "type": "string",
             "default": "sference"
           },
           "display_name": {
-            "type": "string"
+            "type": "string",
+            "description": "Human-readable name."
           },
           "modality": {
             "type": "string",
@@ -6361,6 +6804,7 @@
               "text_embedding",
               "decisions"
             ],
+            "description": "Which endpoint serves it: `text_generation` (chat completions, responses, messages), `text_embedding` (embeddings) or `decisions`.",
             "default": "text_generation"
           },
           "capabilities": {
@@ -6374,7 +6818,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Context window in tokens."
           },
           "provider": {
             "oneOf": [
@@ -6384,7 +6829,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Who made the model."
           },
           "pricing": {
             "oneOf": [
@@ -6394,7 +6840,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "List prices; null for a model with none."
           },
           "released": {
             "oneOf": [
@@ -6404,7 +6851,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Release date (YYYY-MM-DD)."
           },
           "alias_of": {
             "oneOf": [
@@ -6467,7 +6915,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "USD per 1M uncached input tokens."
           },
           "output_per_million_usd": {
             "oneOf": [
@@ -6477,7 +6926,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "USD per 1M output tokens."
           },
           "cached_input_per_million_usd": {
             "oneOf": [
@@ -6487,7 +6937,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "USD per 1M input tokens read from the prompt cache."
           },
           "off_peak": {
             "oneOf": [
@@ -6532,6 +6983,20 @@
           "timezone"
         ],
         "title": "V1OffPeakPricing"
+      }
+    },
+    "securitySchemes": {
+      "bearerApiKey": {
+        "type": "http",
+        "description": "API key from the console, sent as `Authorization: Bearer sk_...`.",
+        "scheme": "bearer",
+        "bearerFormat": "sk_..."
+      },
+      "headerApiKey": {
+        "type": "apiKey",
+        "description": "The same API key in the `x-api-key` header, as Anthropic clients send it.",
+        "name": "x-api-key",
+        "in": "header"
       }
     }
   }
