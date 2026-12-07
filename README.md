@@ -84,6 +84,8 @@ For an agent without skill support, add a line to your `CLAUDE.md` or `AGENTS.md
 When writing code that calls sference, follow https://raw.githubusercontent.com/s-ference/sference/main/SKILL.md
 ```
 
+[pi](https://pi.dev) goes one step further: `pi install npm:@sference/pi` adds a sference provider with the full live catalog — chat and decision models, SSO login (`/login sference`), and flex/priority tiers — as a first-class citizen. `sference launch pi` sets it up and keeps it maintained. See [the pi launcher](cli/README.md#sference-launch-pi).
+
 ## Examples
 
 [examples/](examples/) has runnable integrations with Airflow, Dagster, Prefect, Spark, Ray Data, Hugging Face Datasets, LangChain, LlamaIndex, Label Studio and Argilla.
