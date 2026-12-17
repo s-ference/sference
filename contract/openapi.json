@@ -6876,7 +6876,7 @@
           },
           "created": {
             "type": "integer",
-            "description": "Unix timestamp. Not the release date; see `released`."
+            "description": "Unix timestamp (seconds) when the model was added to Sference."
           },
           "owned_by": {
             "type": "string",
@@ -6941,7 +6941,7 @@
                 "type": "null"
               }
             ],
-            "description": "Release date (YYYY-MM-DD)."
+            "description": "Date the model weights were publicly released (YYYY-MM-DD)."
           },
           "alias_of": {
             "oneOf": [
