@@ -1387,7 +1387,12 @@ def main() -> None:
         # After the command's own output, whether it succeeded or exited non-zero.
         # Launchers that exec into another tool never get here; launch._exec
         # notifies before the hand-off instead.
-        if not isinstance(sys.exc_info()[1], KeyboardInterrupt):
+        # Not after Ctrl-C: Click turns it into SystemExit(130) before it gets here.
+        exc = sys.exc_info()[1]
+        interrupted = isinstance(exc, KeyboardInterrupt) or (
+            isinstance(exc, SystemExit) and exc.code == 130
+        )
+        if not interrupted:
             update_notice.maybe_notify(_CLI_VERSION)
 
 

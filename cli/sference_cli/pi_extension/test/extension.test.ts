@@ -333,14 +333,18 @@ describe("sference-cli update notice", () => {
 		},
 	});
 
-	it("shows the launcher's notice once per process", async () => {
+	it("shows the launcher's notice once per process, across extension reloads", async () => {
 		process.env.PI_OFFLINE = "1";
 		process.env.SFERENCE_CLI_UPDATE_NOTICE = "Update available: sference-cli 0.11.0 -> 0.12.0.";
-		const { fire } = await start();
 		const notes: Array<[string, string]> = [];
-		fire("session_start", sessionCtx(notes));
-		fire("session_start", sessionCtx(notes));
+		const first = await start();
+		first.fire("session_start", sessionCtx(notes));
+		first.fire("session_start", sessionCtx(notes));
+		// pi runs the factory again on /reload and when it rebinds extensions.
+		const reloaded = await start();
+		reloaded.fire("session_start", sessionCtx(notes));
 		assert.deepEqual(notes, [["Update available: sference-cli 0.11.0 -> 0.12.0.", "warning"]]);
+		assert.equal(process.env.SFERENCE_CLI_UPDATE_NOTICE, undefined, "not inherited by tools pi starts");
 	});
 
 	it("says nothing when the launcher passed no notice", async () => {

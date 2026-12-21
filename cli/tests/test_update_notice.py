@@ -4,6 +4,7 @@ import sys
 import pytest
 import sference_cli.launch as launch_mod
 import sference_cli.main as cli_main
+import typer
 from sference_cli import update_notice as un
 
 NOW = 1_800_000_000.0
@@ -369,3 +370,36 @@ def test_the_notice_passed_to_tools_carries_no_colour_codes(
 
     assert "\x1b[" in capsys.readouterr().err
     assert "\x1b" not in handed[0][un.NOTICE_ENV]
+
+
+def test_real_ctrl_c_in_a_command_is_not_followed_by_a_notice(monkeypatch) -> None:
+    """Click turns KeyboardInterrupt into SystemExit(130) inside app()."""
+    said: list[str] = []
+    interrupted = typer.Typer()
+
+    @interrupted.command()
+    def run() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_main, "app", lambda: interrupted(args=[]))
+    monkeypatch.setattr(cli_main.update_notice, "maybe_notify", said.append)
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main()
+    assert exc.value.code == 130
+    assert said == []
+
+
+def test_launchers_drop_an_inherited_notice(monkeypatch, capsys) -> None:
+    """A launcher run from inside a launched tool must not pass the old notice on."""
+    handed: list[dict[str, str]] = []
+    monkeypatch.setattr(launch_mod.sys, "platform", "linux")
+    monkeypatch.setattr(launch_mod.update_notice, "pending_notice", lambda v: None)
+    monkeypatch.setattr(
+        launch_mod.os, "execvpe", lambda binary, cmd, env: handed.append(env)
+    )
+    caller_env = {"PATH": "/bin", un.NOTICE_ENV: "stale notice from the outer tool"}
+
+    launch_mod._exec("/usr/local/bin/pi", ["pi"], caller_env)
+
+    assert handed == [{"PATH": "/bin"}]
+    assert un.NOTICE_ENV in caller_env, "the caller's dict is not modified"

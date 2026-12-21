@@ -84,10 +84,13 @@ def _exec(binary: str, cmd: list[str], env: dict[str, str]) -> None:
     # people who only use the launchers. Say it here, before the tool starts.
     # pi redraws the terminal and wipes the printed line, so it also travels in
     # the environment for the pi extension to show inside pi.
+    # An inherited value is dropped first: a launcher started from inside a tool
+    # that was itself launched with a notice must not pass the old one on.
+    env = {k: v for k, v in env.items() if k != update_notice.NOTICE_ENV}
     notice = update_notice.pending_notice(__version__)
     if notice:
         update_notice.emit(notice)
-        env = {**env, update_notice.NOTICE_ENV: notice}
+        env[update_notice.NOTICE_ENV] = notice
     os.execvpe(binary, cmd, env)
 
 
