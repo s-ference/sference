@@ -20,6 +20,7 @@ from sference_sdk.checkpoint import clear_checkpoint, load_checkpoint, save_chec
 from sference_cli import __version__ as _CLI_VERSION
 
 from . import stream_cache as stream_cache_mod
+from . import update_notice
 from ._discovery import is_retired
 from .device_auth import (
     CLIENT_ID_SFERENCE_CLI,
@@ -1380,7 +1381,19 @@ def stream_cancel(
 
 
 def main() -> None:
-    app()
+    try:
+        app()
+    finally:
+        # After the command's own output, whether it succeeded or exited non-zero.
+        # Launchers that exec into another tool never get here; launch._exec
+        # notifies before the hand-off instead.
+        # Not after Ctrl-C: Click turns it into SystemExit(130) before it gets here.
+        exc = sys.exc_info()[1]
+        interrupted = isinstance(exc, KeyboardInterrupt) or (
+            isinstance(exc, SystemExit) and exc.code == 130
+        )
+        if not interrupted:
+            update_notice.maybe_notify(_CLI_VERSION)
 
 
 if __name__ == "__main__":

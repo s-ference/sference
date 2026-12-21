@@ -278,6 +278,18 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 
 	pi.on("session_start", (_event, ctx) => {
 		if (serviceTier) ctx.ui.setStatus(TIER_STATUS_KEY, serviceTier);
+		// `sference launch pi` cannot print its "newer sference-cli available"
+		// line itself: pi redraws the terminal on start and the line is lost.
+		// The launcher passes it here instead. It is removed from the environment
+		// once shown: pi runs this factory again on /reload and when it rebinds
+		// extensions, and tools pi starts must not inherit it.
+		const cliNotice = process.env.SFERENCE_CLI_UPDATE_NOTICE?.trim();
+		delete process.env.SFERENCE_CLI_UPDATE_NOTICE;
+		if (cliNotice) {
+			// "warning" is pi's highlighted level; "info" renders as plain text
+			// and is easy to miss among the startup lines.
+			ctx.ui.notify(cliNotice.slice(0, 300), "warning");
+		}
 		// pi's own startup refresh does not always run before the first request
 		// (not in print mode), so fetch once per process here too: the catalog
 		// stays live and the off-peak windows are known.

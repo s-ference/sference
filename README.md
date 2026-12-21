@@ -18,6 +18,8 @@ uv add sference-sdk              # library only
 
 With pip: `pip install sference-cli` or `pip install sference-sdk` (or `pipx install sference-cli`).
 
+Upgrade with `uv tool upgrade sference-cli`. The CLI prints a one-line notice when a newer release is out; see [Upgrading](cli/README.md#upgrading).
+
 No Python toolchain? The install script sets up [uv](https://docs.astral.sh/uv/) and the CLI for you:
 
 ```bash

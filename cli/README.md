@@ -37,6 +37,16 @@ Then:
 sference --help
 ```
 
+## Upgrading
+
+```bash
+uv tool upgrade sference-cli     # or: pipx upgrade sference-cli / pip install --upgrade sference-cli
+```
+
+Re-running the install script also upgrades.
+
+The CLI tells you when a newer release exists: at most once a day it asks PyPI for the latest version (a 1.5 s request, remembered in `~/.sference/update_check.json`) and prints one line on stderr after your command, starting with a highlighted `Update available:` (for `sference launch …`, just before the tool starts; in pi it appears as a notification inside pi). It never upgrades itself. It stays silent in CI (`CI` set), when stdout or stderr is not a terminal, and when `SFERENCE_NO_UPDATE_CHECK=1` is set.
+
 ## Authentication
 
 1. **Interactive (browser):** `sference auth login` signs in with the OAuth 2.0 device flow (RFC 8628). The CLI opens the console approval page and shows a short code; confirm it matches, approve the device, and the CLI finishes on its own. No API key is involved. Pass `--no-browser` on a remote or headless machine to print the URL and code instead.
@@ -105,6 +115,7 @@ sference responses tail --stream-id <stream_id>
 | `SFERENCE_MODEL` | Default model for every command and launcher (default `deepseek-ai/DeepSeek-V4.1-Flash-1017`) |
 | `SFERENCE_STREAM_CACHE` | Optional path to the stream resumable-cache file (default `~/.sference/stream_cache.json`) |
 | `SFERENCE_STREAM_CHECKPOINTS` | Optional path for **`responses tail`** event checkpoints (default `~/.sference/stream_checkpoints.json`) |
+| `SFERENCE_NO_UPDATE_CHECK` | Set to `1` to turn off the [update notice](#upgrading) |
 
 ## Commands
 

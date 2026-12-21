@@ -15,7 +15,7 @@ from pathlib import Path
 
 import typer
 
-from . import cursor_config
+from . import __version__, cursor_config, update_notice
 from ._discovery import (
     AUTO_COMPACT_WINDOW_ENV_KEY,
     DEFAULT_AUTO_COMPACT_WINDOW,
@@ -78,8 +78,20 @@ def _forwarded_args(ctx: typer.Context) -> list[str]:
 
 def _exec(binary: str, cmd: list[str], env: dict[str, str]) -> None:
     """Replace this process with the tool (Windows has no exec; wait and mirror its exit code)."""
+    # An inherited value is dropped first, on every platform: a launcher started
+    # from inside a tool that was itself launched with a notice must not pass the
+    # old one on.
+    env = {k: v for k, v in env.items() if k != update_notice.NOTICE_ENV}
     if sys.platform == "win32":
         raise SystemExit(subprocess.call(cmd, env=env))
+    # exec never returns to main(), so its update notice would never run for
+    # people who only use the launchers. Say it here, before the tool starts.
+    # pi redraws the terminal and wipes the printed line, so it also travels in
+    # the environment for the pi extension to show inside pi.
+    notice = update_notice.pending_notice(__version__)
+    if notice:
+        update_notice.emit(notice)
+        env[update_notice.NOTICE_ENV] = notice
     os.execvpe(binary, cmd, env)
 
 
