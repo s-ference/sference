@@ -1385,7 +1385,8 @@ def main() -> None:
         app()
     finally:
         # After the command's own output, whether it succeeded or exited non-zero.
-        # Launchers that exec into another tool never get here, which is fine.
+        # Launchers that exec into another tool never get here; launch._exec
+        # notifies before the hand-off instead.
         if not isinstance(sys.exc_info()[1], KeyboardInterrupt):
             update_notice.maybe_notify(_CLI_VERSION)
 

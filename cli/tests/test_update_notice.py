@@ -2,6 +2,7 @@ import json
 import sys
 
 import pytest
+import sference_cli.launch as launch_mod
 import sference_cli.main as cli_main
 from sference_cli import update_notice as un
 
@@ -254,4 +255,53 @@ def test_main_stays_out_of_the_way_on_ctrl_c(monkeypatch) -> None:
     monkeypatch.setattr(cli_main.update_notice, "maybe_notify", said.append)
     with pytest.raises(KeyboardInterrupt):
         cli_main.main()
+    assert said == []
+
+
+def test_launchers_notify_before_handing_over(monkeypatch, capsys) -> None:
+    """exec replaces the process, so main() never gets to say it afterwards.
+
+    The line is printed and also passed on in the environment, because pi
+    redraws the terminal on start; its extension shows it inside pi.
+    """
+    handed: list[dict[str, str]] = []
+    monkeypatch.setattr(launch_mod.sys, "platform", "linux")
+    monkeypatch.setattr(
+        launch_mod.update_notice, "pending_notice", lambda v: f"upgrade from {v}"
+    )
+    monkeypatch.setattr(
+        launch_mod.os, "execvpe", lambda binary, cmd, env: handed.append(env)
+    )
+    caller_env = {"PATH": "/bin"}
+
+    launch_mod._exec("/usr/local/bin/pi", ["pi"], caller_env)
+
+    message = f"upgrade from {launch_mod.__version__}"
+    assert capsys.readouterr().err == message + "\n"
+    assert handed == [{"PATH": "/bin", un.NOTICE_ENV: message}]
+    assert caller_env == {"PATH": "/bin"}
+
+
+def test_launchers_pass_nothing_when_no_notice_is_due(monkeypatch, capsys) -> None:
+    handed: list[dict[str, str]] = []
+    monkeypatch.setattr(launch_mod.sys, "platform", "linux")
+    monkeypatch.setattr(launch_mod.update_notice, "pending_notice", lambda v: None)
+    monkeypatch.setattr(
+        launch_mod.os, "execvpe", lambda binary, cmd, env: handed.append(env)
+    )
+
+    launch_mod._exec("/usr/local/bin/pi", ["pi"], {"PATH": "/bin"})
+
+    assert capsys.readouterr().err == ""
+    assert handed == [{"PATH": "/bin"}]
+
+
+def test_windows_launchers_leave_the_notice_to_main(monkeypatch) -> None:
+    """No exec on Windows: the tool runs as a child and main() notifies after it."""
+    said: list[str] = []
+    monkeypatch.setattr(launch_mod.sys, "platform", "win32")
+    monkeypatch.setattr(launch_mod.update_notice, "pending_notice", said.append)
+    monkeypatch.setattr(launch_mod.subprocess, "call", lambda cmd, env: 0)
+    with pytest.raises(SystemExit):
+        launch_mod._exec("pi.exe", ["pi.exe"], {})
     assert said == []

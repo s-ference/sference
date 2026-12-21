@@ -106,6 +106,7 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 	let fetchedThisProcess = false;
 	let lastFetchFailedAt: number | undefined;
 	let warnedUnauthorized = false;
+	let shownCliNotice = false;
 	// Off-peak windows come from the live catalog only (pi's persisted models
 	// keep pi's own fields). session_start fetches it in the background; until
 	// that lands, cost stays at list price, the safe direction.
@@ -278,6 +279,14 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 
 	pi.on("session_start", (_event, ctx) => {
 		if (serviceTier) ctx.ui.setStatus(TIER_STATUS_KEY, serviceTier);
+		// `sference launch pi` cannot print its "newer sference-cli available"
+		// line itself: pi redraws the terminal on start and the line is lost.
+		// The launcher passes it here instead; show it once per process.
+		const cliNotice = process.env.SFERENCE_CLI_UPDATE_NOTICE?.trim();
+		if (cliNotice && !shownCliNotice) {
+			shownCliNotice = true;
+			ctx.ui.notify(cliNotice.slice(0, 300), "info");
+		}
 		// pi's own startup refresh does not always run before the first request
 		// (not in print mode), so fetch once per process here too: the catalog
 		// stays live and the off-peak windows are known.

@@ -5,6 +5,11 @@ answer in ``~/.sference/update_check.json``. When that release is newer than
 the installed one, one line goes to stderr after the command finishes, also at
 most once a day per release.
 
+The launchers (``sference launch pi`` and friends) replace this process with
+the tool, so for them the line is printed just before the hand-off instead.
+pi redraws the terminal on start and would wipe it, so the launcher also passes
+the line in ``SFERENCE_CLI_UPDATE_NOTICE`` and the pi extension shows it in pi.
+
 It only ever prints a hint. The CLI cannot know for certain whether uv, pipx
 or pip installed it, so it never upgrades itself.
 
@@ -31,6 +36,8 @@ PYPI_URL = f"https://pypi.org/pypi/{PACKAGE}/json"
 CHECK_INTERVAL_S = 24 * 60 * 60
 FETCH_TIMEOUT_S = 1.5
 OPT_OUT_ENV = "SFERENCE_NO_UPDATE_CHECK"
+# Launchers hand the hint to the tool they start; the pi extension shows it.
+NOTICE_ENV = "SFERENCE_CLI_UPDATE_NOTICE"
 
 _FALSY = {"", "0", "false", "no", "off"}
 _RELEASE_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -161,13 +168,21 @@ def _check(current: str, now: float) -> str | None:
     return message
 
 
-def maybe_notify(current: str, *, now: float | None = None) -> None:
-    """Print the hint on stderr when one is due. Never raises."""
+def pending_notice(current: str, *, now: float | None = None) -> str | None:
+    """The hint when one is due, and mark it as said. Never raises."""
     try:
         if _is_quiet():
-            return
-        message = _check(current, time.time() if now is None else now)
-        if message:
-            print(message, file=sys.stderr)
+            return None
+        return _check(current, time.time() if now is None else now)
     except Exception:  # noqa: BLE001 - a hint must never break the command
-        return
+        return None
+
+
+def maybe_notify(current: str, *, now: float | None = None) -> None:
+    """Print the hint on stderr when one is due. Never raises."""
+    message = pending_notice(current, now=now)
+    if message:
+        try:
+            print(message, file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            return

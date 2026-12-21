@@ -15,7 +15,7 @@ from pathlib import Path
 
 import typer
 
-from . import cursor_config
+from . import __version__, cursor_config, update_notice
 from ._discovery import (
     AUTO_COMPACT_WINDOW_ENV_KEY,
     DEFAULT_AUTO_COMPACT_WINDOW,
@@ -80,6 +80,14 @@ def _exec(binary: str, cmd: list[str], env: dict[str, str]) -> None:
     """Replace this process with the tool (Windows has no exec; wait and mirror its exit code)."""
     if sys.platform == "win32":
         raise SystemExit(subprocess.call(cmd, env=env))
+    # exec never returns to main(), so its update notice would never run for
+    # people who only use the launchers. Say it here, before the tool starts.
+    # pi redraws the terminal and wipes the printed line, so it also travels in
+    # the environment for the pi extension to show inside pi.
+    notice = update_notice.pending_notice(__version__)
+    if notice:
+        print(notice, file=sys.stderr)
+        env = {**env, update_notice.NOTICE_ENV: notice}
     os.execvpe(binary, cmd, env)
 
 
