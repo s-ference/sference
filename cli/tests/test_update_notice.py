@@ -10,6 +10,12 @@ NOW = 1_800_000_000.0
 DAY = un.CHECK_INTERVAL_S
 
 
+@pytest.fixture(autouse=True)
+def _plain_output(monkeypatch):
+    """Colour is tested on its own; everything else asserts on plain text."""
+    monkeypatch.setenv("NO_COLOR", "1")
+
+
 @pytest.fixture
 def notice(monkeypatch, tmp_path):
     """A terminal session with an empty cache and PyPI answering 0.11.0."""
@@ -34,8 +40,8 @@ def test_prints_one_line_on_stderr_when_newer(notice, capsys) -> None:
     out = capsys.readouterr()
     assert out.out == ""
     assert out.err.count("\n") == 1
-    assert "sference-cli 0.11.0 is available (you have 0.10.0)" in out.err
-    assert "uv tool upgrade sference-cli" in out.err
+    assert out.err.startswith("Update available: sference-cli 0.10.0 -> 0.11.0. ")
+    assert "Run: uv tool upgrade sference-cli" in out.err
     assert "SFERENCE_NO_UPDATE_CHECK=1" in out.err
 
 
@@ -49,7 +55,7 @@ def test_silent_when_not_a_newer_release(notice, capsys, latest) -> None:
 def test_compares_numerically_not_as_text(notice, capsys) -> None:
     notice.fetch.latest = "0.10.0"
     un.maybe_notify("0.9.0", now=NOW)
-    assert "0.10.0 is available" in capsys.readouterr().err
+    assert "sference-cli 0.9.0 -> 0.10.0" in capsys.readouterr().err
 
 
 def test_checks_pypi_at_most_once_a_day(notice, capsys) -> None:
@@ -87,7 +93,7 @@ def test_a_newer_release_is_announced_without_waiting_a_day(notice, capsys) -> N
         )
     )
     un.maybe_notify("0.10.0", now=NOW + 60)
-    assert "0.12.0 is available" in capsys.readouterr().err
+    assert "-> 0.12.0" in capsys.readouterr().err
 
 
 def test_stops_after_upgrading(notice, capsys) -> None:
@@ -122,7 +128,7 @@ def test_offline_keeps_the_last_known_release(notice, capsys, monkeypatch) -> No
 
     monkeypatch.setattr(un, "_fetch_latest", boom)
     un.maybe_notify("0.10.0", now=NOW)
-    assert "0.11.0 is available" in capsys.readouterr().err
+    assert "-> 0.11.0" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("content", ["not json", "[]", '{"checked_at": "x"}'])
@@ -130,7 +136,7 @@ def test_corrupt_cache_is_replaced(notice, capsys, content) -> None:
     notice.cache.write_text(content)
     un.maybe_notify("0.10.0", now=NOW)
 
-    assert "0.11.0 is available" in capsys.readouterr().err
+    assert "-> 0.11.0" in capsys.readouterr().err
     assert json.loads(notice.cache.read_text())["latest"] == "0.11.0"
 
 
@@ -305,3 +311,61 @@ def test_windows_launchers_leave_the_notice_to_main(monkeypatch) -> None:
     with pytest.raises(SystemExit):
         launch_mod._exec("pi.exe", ["pi.exe"], {})
     assert said == []
+
+
+def test_title_is_bold_yellow_in_a_colour_terminal(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(un.sys, "platform", "linux")
+
+    un.emit("Update available: sference-cli 0.10.0 -> 0.11.0. Run: x")
+
+    assert capsys.readouterr().err == (
+        "\x1b[1;33mUpdate available:\x1b[0m sference-cli 0.10.0 -> 0.11.0. Run: x\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("env", "platform"),
+    [
+        ({"NO_COLOR": "1"}, "linux"),
+        ({"TERM": "dumb"}, "linux"),
+        ({}, "win32"),
+    ],
+)
+def test_no_colour_where_it_is_unwanted_or_unsupported(
+    monkeypatch, capsys, env, platform
+) -> None:
+    for name in ("NO_COLOR", "TERM", "WT_SESSION", "ANSICON"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(un.sys, "platform", platform)
+
+    un.emit("Update available: sference-cli 0.10.0 -> 0.11.0.")
+
+    assert (
+        capsys.readouterr().err == "Update available: sference-cli 0.10.0 -> 0.11.0.\n"
+    )
+
+
+def test_the_notice_passed_to_tools_carries_no_colour_codes(
+    monkeypatch, capsys
+) -> None:
+    handed: list[dict[str, str]] = []
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(launch_mod.sys, "platform", "linux")
+    monkeypatch.setattr(
+        launch_mod.update_notice,
+        "pending_notice",
+        lambda v: "Update available: sference-cli 0.10.0 -> 0.11.0.",
+    )
+    monkeypatch.setattr(
+        launch_mod.os, "execvpe", lambda binary, cmd, env: handed.append(env)
+    )
+
+    launch_mod._exec("/usr/local/bin/pi", ["pi"], {})
+
+    assert "\x1b[" in capsys.readouterr().err
+    assert "\x1b" not in handed[0][un.NOTICE_ENV]

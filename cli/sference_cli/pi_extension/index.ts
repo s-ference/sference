@@ -285,7 +285,9 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		const cliNotice = process.env.SFERENCE_CLI_UPDATE_NOTICE?.trim();
 		if (cliNotice && !shownCliNotice) {
 			shownCliNotice = true;
-			ctx.ui.notify(cliNotice.slice(0, 300), "info");
+			// "warning" is pi's highlighted level; "info" renders as plain text
+			// and is easy to miss among the startup lines.
+			ctx.ui.notify(cliNotice.slice(0, 300), "warning");
 		}
 		// pi's own startup refresh does not always run before the first request
 		// (not in print mode), so fetch once per process here too: the catalog

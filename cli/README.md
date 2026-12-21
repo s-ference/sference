@@ -45,7 +45,7 @@ uv tool upgrade sference-cli     # or: pipx upgrade sference-cli / pip install -
 
 Re-running the install script also upgrades.
 
-The CLI tells you when a newer release exists: at most once a day it asks PyPI for the latest version (a 1.5 s request, remembered in `~/.sference/update_check.json`) and prints one line on stderr after your command (for `sference launch …`, just before the tool starts; in pi it appears as a notification inside pi). It never upgrades itself. It stays silent in CI (`CI` set), when stdout or stderr is not a terminal, and when `SFERENCE_NO_UPDATE_CHECK=1` is set.
+The CLI tells you when a newer release exists: at most once a day it asks PyPI for the latest version (a 1.5 s request, remembered in `~/.sference/update_check.json`) and prints one line on stderr after your command, starting with a highlighted `Update available:` (for `sference launch …`, just before the tool starts; in pi it appears as a notification inside pi). It never upgrades itself. It stays silent in CI (`CI` set), when stdout or stderr is not a terminal, and when `SFERENCE_NO_UPDATE_CHECK=1` is set.
 
 ## Authentication
 

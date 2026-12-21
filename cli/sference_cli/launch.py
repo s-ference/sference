@@ -86,7 +86,7 @@ def _exec(binary: str, cmd: list[str], env: dict[str, str]) -> None:
     # the environment for the pi extension to show inside pi.
     notice = update_notice.pending_notice(__version__)
     if notice:
-        print(notice, file=sys.stderr)
+        update_notice.emit(notice)
         env = {**env, update_notice.NOTICE_ENV: notice}
     os.execvpe(binary, cmd, env)
 

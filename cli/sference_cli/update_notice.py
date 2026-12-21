@@ -3,7 +3,7 @@
 At most once a day the CLI asks PyPI for the latest release and remembers the
 answer in ``~/.sference/update_check.json``. When that release is newer than
 the installed one, one line goes to stderr after the command finishes, also at
-most once a day per release.
+most once a day per release. Its title is bold yellow unless ``NO_COLOR`` is set.
 
 The launchers (``sference launch pi`` and friends) replace this process with
 the tool, so for them the line is printed just before the hand-off instead.
@@ -38,6 +38,8 @@ FETCH_TIMEOUT_S = 1.5
 OPT_OUT_ENV = "SFERENCE_NO_UPDATE_CHECK"
 # Launchers hand the hint to the tool they start; the pi extension shows it.
 NOTICE_ENV = "SFERENCE_CLI_UPDATE_NOTICE"
+# Every notice starts with this; it is the part that gets colour.
+TITLE = "Update available:"
 
 _FALSY = {"", "0", "false", "no", "off"}
 _RELEASE_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -158,8 +160,8 @@ def _check(current: str, now: float) -> str | None:
             state["notified_at"] = now
             dirty = True
             message = (
-                f"sference-cli {latest} is available (you have {current}). "
-                f"Upgrade: {upgrade_command()}  "
+                f"{TITLE} sference-cli {current} -> {latest}. "
+                f"Run: {upgrade_command()}  "
                 f"[{OPT_OUT_ENV}=1 hides this]"
             )
 
@@ -178,11 +180,27 @@ def pending_notice(current: str, *, now: float | None = None) -> str | None:
         return None
 
 
+def _use_colour() -> bool:
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    if sys.platform == "win32":
+        # Only terminals known to understand ANSI; classic conhost may not.
+        return bool(os.environ.get("WT_SESSION") or os.environ.get("ANSICON"))
+    return True
+
+
+def emit(message: str) -> None:
+    """Write a notice on stderr, its title in bold yellow so it is not missed."""
+    try:
+        if message.startswith(TITLE) and _use_colour():
+            message = f"\x1b[1;33m{TITLE}\x1b[0m{message[len(TITLE) :]}"
+        print(message, file=sys.stderr)
+    except Exception:  # noqa: BLE001 - a hint must never break the command
+        return
+
+
 def maybe_notify(current: str, *, now: float | None = None) -> None:
     """Print the hint on stderr when one is due. Never raises."""
     message = pending_notice(current, now=now)
     if message:
-        try:
-            print(message, file=sys.stderr)
-        except Exception:  # noqa: BLE001
-            return
+        emit(message)

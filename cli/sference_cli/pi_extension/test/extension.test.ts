@@ -335,12 +335,12 @@ describe("sference-cli update notice", () => {
 
 	it("shows the launcher's notice once per process", async () => {
 		process.env.PI_OFFLINE = "1";
-		process.env.SFERENCE_CLI_UPDATE_NOTICE = "sference-cli 0.12.0 is available (you have 0.11.0).";
+		process.env.SFERENCE_CLI_UPDATE_NOTICE = "Update available: sference-cli 0.11.0 -> 0.12.0.";
 		const { fire } = await start();
 		const notes: Array<[string, string]> = [];
 		fire("session_start", sessionCtx(notes));
 		fire("session_start", sessionCtx(notes));
-		assert.deepEqual(notes, [["sference-cli 0.12.0 is available (you have 0.11.0).", "info"]]);
+		assert.deepEqual(notes, [["Update available: sference-cli 0.11.0 -> 0.12.0.", "warning"]]);
 	});
 
 	it("says nothing when the launcher passed no notice", async () => {
