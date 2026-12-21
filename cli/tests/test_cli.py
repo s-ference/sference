@@ -1806,12 +1806,24 @@ def test_pi_prefers_its_own_stored_login(monkeypatch, pi_home: Path):
     assert "SFERENCE_API_KEY" not in env
 
 
-def test_pi_notes_that_a_borrowed_device_login_expires(monkeypatch, pi_home: Path):
+def test_pi_never_borrows_the_cli_sso_login(monkeypatch, pi_home: Path):
+    """The CLI's SSO JWT expires in 24 h and pi cannot refresh it, so pi gets
+    no credential and signs in on its own instead."""
     monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.device.jwt")
     result, calls, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0
     _, env = calls[0]
-    assert env["SFERENCE_API_KEY"] == "eyJ.device.jwt"
-    assert "Run /login sference" in result.output
+    assert "SFERENCE_API_KEY" not in env
+    assert "/login sference" in result.output
+
+
+def test_pi_is_handed_an_api_key(monkeypatch, pi_home: Path):
+    _with_fake_credential(monkeypatch)
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0
+    _, env = calls[0]
+    assert env["SFERENCE_API_KEY"] == "sk_fake_for_tests"
+    assert "/login sference" not in result.output
 
 
 def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
