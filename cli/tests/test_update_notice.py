@@ -403,3 +403,19 @@ def test_launchers_drop_an_inherited_notice(monkeypatch, capsys) -> None:
 
     assert handed == [{"PATH": "/bin"}]
     assert un.NOTICE_ENV in caller_env, "the caller's dict is not modified"
+
+
+def test_windows_launchers_drop_an_inherited_notice_too(monkeypatch) -> None:
+    handed: list[dict[str, str]] = []
+
+    def call(cmd: list[str], env: dict[str, str]) -> int:
+        handed.append(env)
+        return 0
+
+    monkeypatch.setattr(launch_mod.sys, "platform", "win32")
+    monkeypatch.setattr(launch_mod.subprocess, "call", call)
+    with pytest.raises(SystemExit):
+        launch_mod._exec(
+            "pi.exe", ["pi.exe"], {"PATH": "C:\\bin", un.NOTICE_ENV: "stale notice"}
+        )
+    assert handed == [{"PATH": "C:\\bin"}]
