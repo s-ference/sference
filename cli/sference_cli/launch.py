@@ -450,11 +450,20 @@ def launch_pi(
         *pi_args,
     ]
     stored = _pi_has_stored_credential()
-    # Only an sk_ API key is handed to pi. This CLI's SSO sign-in is a 24 h JWT
-    # that pi cannot refresh, so passing it made pi stop working a day later;
-    # pi gets a login of its own instead (/login sference).
-    if api_key is not None and not api_key.startswith("sk_"):
-        api_key = None
+    # Only an sk_ API key reaches pi. Anything else is a 24 h device JWT pi
+    # cannot refresh: this CLI's SSO sign-in, or one exported in the shell (pi
+    # would inherit it). Lending it made pi stop working a day later, and it
+    # counts as "configured", so pi never offered its own /login sference.
+    # The CLI's sign-in beats an exported key in _read_token, so an exported
+    # sk_ key is only reached for here.
+    api_key = next(
+        (
+            key
+            for key in (api_key, (os.environ.get("SFERENCE_API_KEY") or "").strip())
+            if key and key.startswith("sk_")
+        ),
+        None,
+    )
 
     if dry_run:
         typer.echo(f"package: {PI_PACKAGE_SPEC} (pi update --extensions updates it)")
@@ -499,18 +508,19 @@ def launch_pi(
     # first catalog fetch so `--model` resolves even offline.
     env["SFERENCE_BASE_URL"] = base_url
     env["SFERENCE_MODEL"] = model
-    if not stored:
-        if api_key:
-            # A pi login stored in auth.json would win over this anyway.
-            env["SFERENCE_API_KEY"] = api_key
-        else:
-            # pi signs in on its own: the extension stages /login sference in
-            # the editor, so one Enter gets pi a grant it refreshes itself.
-            typer.echo(
-                "sference: pi is not signed in yet. Press Enter on /login sference in pi "
-                "to sign in with SSO (once; pi keeps the login fresh).",
-                err=True,
-            )
+    # A login pi stored itself (auth.json) is what it should run on; otherwise
+    # only the sk_ key chosen above.
+    env.pop("SFERENCE_API_KEY", None)
+    if not stored and api_key:
+        env["SFERENCE_API_KEY"] = api_key
+    elif not stored:
+        # pi signs in on its own: the extension stages /login sference in
+        # the editor, so one Enter gets pi a grant it refreshes itself.
+        typer.echo(
+            "sference: pi is not signed in yet. Press Enter on /login sference in pi "
+            "to sign in with SSO (once; pi keeps the login fresh).",
+            err=True,
+        )
 
     _exec(pi_bin, cmd, env)
 

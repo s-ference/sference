@@ -1826,6 +1826,33 @@ def test_pi_is_handed_an_api_key(monkeypatch, pi_home: Path):
     assert "/login sference" not in result.output
 
 
+def test_pi_never_inherits_an_exported_device_jwt(monkeypatch, pi_home: Path):
+    """A JWT exported in the shell would reach pi through the environment, count
+    as configured, and keep pi from ever offering its own login."""
+    monkeypatch.setenv("SFERENCE_API_KEY", "eyJ.exported.jwt")
+    monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.exported.jwt")
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0
+    _, env = calls[0]
+    assert "SFERENCE_API_KEY" not in env
+    assert "/login sference" in result.output
+
+
+def test_pi_uses_an_exported_api_key_over_the_cli_sso_login(monkeypatch, pi_home: Path):
+    """The CLI's sign-in wins in _read_token, but pi can only use the exported
+    sk_ key, so that is what it gets (and what the launcher reports)."""
+    monkeypatch.setenv("SFERENCE_API_KEY", "sk_exported")
+    monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.device.jwt")
+    result, calls, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0
+    _, env = calls[0]
+    assert env["SFERENCE_API_KEY"] == "sk_exported"
+    assert "not signed in" not in result.output
+
+    dry, _, _ = _launch_pi(monkeypatch, pi_home, "--dry-run")
+    assert "SFERENCE_API_KEY=<redacted>" in dry.output
+
+
 def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
     """pi can sign in on its own (/login sference), so no CLI login is required."""
     monkeypatch.setattr(cli_main, "_read_token", lambda: None)
