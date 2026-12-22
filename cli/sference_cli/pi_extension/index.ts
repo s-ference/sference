@@ -299,10 +299,18 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 				.catch(() => undefined);
 		}
 		if (isSferenceModel(ctx) && !ctx.modelRegistry.getProviderAuthStatus(PROVIDER_ID).configured) {
-			ctx.ui.notify(
-				"sference: not signed in. Run /login sference (SSO), or set SFERENCE_API_KEY.",
-				"warning",
-			);
+			// Extensions cannot start pi's /login themselves, so stage it: one
+			// Enter signs in, and pi then owns (and refreshes) the grant. Only
+			// in the TUI and only over an empty editor, so nothing typed is lost.
+			if (ctx.mode === "tui" && ctx.ui.getEditorText() === "") {
+				ctx.ui.setEditorText("/login sference");
+				ctx.ui.notify("sference: not signed in. Press Enter to sign in with SSO.", "warning");
+			} else {
+				ctx.ui.notify(
+					"sference: not signed in. Run /login sference (SSO), or set SFERENCE_API_KEY.",
+					"warning",
+				);
+			}
 		}
 	});
 

@@ -398,3 +398,56 @@ describe("duplicate copy guard", () => {
 		assert.equal(fresh.commands.size, 0);
 	});
 });
+
+describe("session_start sign-in prompt", () => {
+	function sessionCtx(options: { mode: string; configured: boolean; editor?: string }) {
+		const notices: string[] = [];
+		let editor = options.editor ?? "";
+		const ctx = {
+			mode: options.mode,
+			model: { provider: PROVIDER_ID },
+			modelRegistry: { getProviderAuthStatus: () => ({ configured: options.configured }) },
+			ui: {
+				notify: (message: string) => notices.push(message),
+				setStatus: () => undefined,
+				getEditorText: () => editor,
+				setEditorText: (text: string) => {
+					editor = text;
+				},
+			},
+		};
+		return { ctx, notices, editor: () => editor };
+	}
+
+	it("stages /login sference in an empty TUI editor when not signed in", async () => {
+		process.env.PI_OFFLINE = "1";
+		const { fire } = await start();
+		const session = sessionCtx({ mode: "tui", configured: false });
+		fire("session_start", session.ctx);
+		assert.equal(session.editor(), "/login sference");
+		assert.match(session.notices[0] ?? "", /Press Enter to sign in/);
+	});
+
+	it("never overwrites text the user already typed", async () => {
+		process.env.PI_OFFLINE = "1";
+		const { fire } = await start();
+		const session = sessionCtx({ mode: "tui", configured: false, editor: "fix the bug" });
+		fire("session_start", session.ctx);
+		assert.equal(session.editor(), "fix the bug");
+		assert.match(session.notices[0] ?? "", /Run \/login sference/);
+	});
+
+	it("only warns outside the TUI, and stays quiet when signed in", async () => {
+		process.env.PI_OFFLINE = "1";
+		const { fire } = await start();
+		const print = sessionCtx({ mode: "print", configured: false });
+		fire("session_start", print.ctx);
+		assert.equal(print.editor(), "");
+		assert.match(print.notices[0] ?? "", /Run \/login sference/);
+
+		const signedIn = sessionCtx({ mode: "tui", configured: true });
+		fire("session_start", signedIn.ctx);
+		assert.equal(signedIn.editor(), "");
+		assert.deepEqual(signedIn.notices, []);
+	});
+});

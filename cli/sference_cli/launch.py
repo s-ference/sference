@@ -450,6 +450,20 @@ def launch_pi(
         *pi_args,
     ]
     stored = _pi_has_stored_credential()
+    # Only an sk_ API key reaches pi. Anything else is a 24 h device JWT pi
+    # cannot refresh: this CLI's SSO sign-in, or one exported in the shell (pi
+    # would inherit it). Lending it made pi stop working a day later, and it
+    # counts as "configured", so pi never offered its own /login sference.
+    # The CLI's sign-in beats an exported key in _read_token, so an exported
+    # sk_ key is only reached for here.
+    api_key = next(
+        (
+            key
+            for key in (api_key, (os.environ.get("SFERENCE_API_KEY") or "").strip())
+            if key and key.startswith("sk_")
+        ),
+        None,
+    )
 
     if dry_run:
         typer.echo(f"package: {PI_PACKAGE_SPEC} (pi update --extensions updates it)")
@@ -494,23 +508,19 @@ def launch_pi(
     # first catalog fetch so `--model` resolves even offline.
     env["SFERENCE_BASE_URL"] = base_url
     env["SFERENCE_MODEL"] = model
-    if not stored:
-        if api_key:
-            # A pi login stored in auth.json would win over this anyway.
-            env["SFERENCE_API_KEY"] = api_key
-            if not api_key.startswith("sk_"):
-                typer.echo(
-                    "note: pi is borrowing this CLI's sign-in, which expires within "
-                    "24 h and is not refreshed inside pi. Run /login sference in pi "
-                    "once to give it a login of its own.",
-                    err=True,
-                )
-        else:
-            typer.echo(
-                "note: not signed in. Run /login sference in pi (SSO), or set "
-                "SFERENCE_API_KEY.",
-                err=True,
-            )
+    # A login pi stored itself (auth.json) is what it should run on; otherwise
+    # only the sk_ key chosen above.
+    env.pop("SFERENCE_API_KEY", None)
+    if not stored and api_key:
+        env["SFERENCE_API_KEY"] = api_key
+    elif not stored:
+        # pi signs in on its own: the extension stages /login sference in
+        # the editor, so one Enter gets pi a grant it refreshes itself.
+        typer.echo(
+            "sference: pi is not signed in yet. Press Enter on /login sference in pi "
+            "to sign in with SSO (once; pi keeps the login fresh).",
+            err=True,
+        )
 
     _exec(pi_bin, cmd, env)
 
@@ -1501,8 +1511,9 @@ def register_launch_commands(app: typer.Typer) -> None:
         extensions directory, then execs ``pi --provider sference --model <id>
         --models sference/**``. The extension discovers chat and decision
         models from ``GET /v1/models``, signs in with SSO through ``/login
-        sference``, and tunes requests. Until pi has a login of its own, this
-        CLI's credential is passed as ``SFERENCE_API_KEY``. Unknown options and
+        sference``, and tunes requests. Until pi has a login of its own, an
+        ``sk_`` API key configured for this CLI is passed as ``SFERENCE_API_KEY``;
+        the CLI's SSO sign-in is not (pi signs in itself). Unknown options and
         trailing args are forwarded to Pi, e.g. ``sference launch pi --
         /path/to/project``.
         """

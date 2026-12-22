@@ -775,7 +775,7 @@ def auth_login(
     """Authenticate this device: approve a code in the console (RFC 8628 device flow).
 
     Interactive users never handle an API key: the CLI holds a 24 h access
-    token plus a 30 d rotating refresh token in ~/.sference/credentials.json and
+    token plus a rotating refresh token (30 d idle, 90 d max) in ~/.sference/credentials.json and
     refreshes it automatically. ``--api-key`` is the non-interactive path (CI).
     """
     if api_key is not None:
