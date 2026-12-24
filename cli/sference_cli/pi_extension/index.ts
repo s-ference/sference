@@ -8,8 +8,7 @@
  *     `/sference-refresh` forces a fetch.
  *   - SSO: `/login sference` runs the device flow `sference auth login` uses;
  *     pi stores and refreshes the grant. `SFERENCE_API_KEY` works too.
- *   - Request tuning: `max_queue_wait_s` on every chat request; `/sference-tier`
- *     (flex, priority) or `SFERENCE_SERVICE_TIER` for the service tier.
+ *   - Chat model variants select Flex or Priority with tier-aware queue limits.
  *   - Cost: recomputed with sference's flex, priority and off-peak rates.
  *
  * Values already in a payload are never overwritten, so models.json
@@ -18,7 +17,7 @@
 
 import { hostname } from "node:os";
 
-import type { AnyModel, ProviderClassifier } from "@earendil-works/pi-ai";
+import { type AnyModel, lazyStream } from "@earendil-works/pi-ai";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -27,23 +26,22 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { loginWithDeviceFlow, refreshDeviceGrant } from "./lib/auth.ts";
-import { fromCatalog, type OffPeak, seedModels, usableEntries } from "./lib/catalog.ts";
+import { fromCatalog, matchesPickerId, type OffPeak, pickerModels, seedModels, usableEntries } from "./lib/catalog.ts";
 import {
 	BASE_URL,
 	CATALOG_TIMEOUT_S,
 	CHAT_API,
 	CLASSIFIER_API,
-	DEFAULT_SERVICE_TIER,
-	MAX_QUEUE_WAIT_S,
 	PROVIDER_ID,
 	REFRESH_INTERVAL_MS,
+	queueWaitForTier,
 } from "./lib/config.ts";
 import { costFor, priceFactor } from "./lib/pricing.ts";
+import { respectRetryAfter } from "./lib/retry-after.ts";
 
 type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0];
 
-/** Session tier shown in pi's status line while one is selected. */
-const TIER_STATUS_KEY = "sference-tier";
+const FLEX_WAIT_STATUS_KEY = "sference-flex-wait";
 
 /**
  * A leftover pre-npm local copy (or a manual git checkout) can coexist with
@@ -69,22 +67,20 @@ const MAX_TRACKED_RESPONSE_TIERS = 128;
  */
 const FETCH_FAILURE_BACKOFF_MS = 60_000;
 
-/**
- * pi's System One classifier, or undefined on a pi without classifier
- * support (chat still works; decision models are hidden). Extensions cannot
- * resolve pi-ai's `./api/*` subpaths (pi 1.7), so take it from the built-in
- * TypeSafe provider.
- */
-async function loadSystemOne(): Promise<ProviderClassifier | undefined> {
+// Pi exposes its built-in providers to extensions, but not the ./api/*
+// subpaths. Borrow their adapters, not their credentials or endpoints.
+async function loadAdapters() {
 	try {
 		const { builtinProviders } = await import("@earendil-works/pi-ai/providers/all");
-		const typesafe = builtinProviders().find((provider) => provider.id === "typesafe");
+		const providers = builtinProviders();
+		const typesafe = providers.find((provider) => provider.id === "typesafe");
 		const classify = typesafe?.classify?.bind(typesafe);
-		if (classify) return { classify };
+		const openai = providers.find((provider) => provider.id === "openai");
+		return { systemOne: classify ? { classify } : undefined, responses: openai?.streamSimple.bind(openai) };
 	} catch {
-		// Fall through: no classifier support in this pi.
+		// Older pi: use its standard chat path and omit decision models.
+		return {};
 	}
-	return undefined;
 }
 
 export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> {
@@ -93,10 +89,10 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		// LOAD_GUARD_SLOT); this one is redundant.
 		return;
 	}
-	const systemOne = await loadSystemOne();
+	const { systemOne, responses } = await loadAdapters();
+	let tui: ExtensionContext["ui"] | undefined;
 
 	// Session state. pi re-runs the factory on /reload, which resets it.
-	let serviceTier: "flex" | "priority" | undefined = DEFAULT_SERVICE_TIER;
 	// Served tier per response id. Streams interleave (background compaction,
 	// codemode), so a single "last tier" would price one message with
 	// another's; `lastServedTier` is only the fallback for a message that
@@ -106,6 +102,7 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 	let fetchedThisProcess = false;
 	let lastFetchFailedAt: number | undefined;
 	let warnedUnauthorized = false;
+	let warnedFlexDowngrade = false;
 	// Off-peak windows come from the live catalog only (pi's persisted models
 	// keep pi's own fields). session_start fetches it in the background; until
 	// that lands, cost stays at list price, the safe direction.
@@ -183,14 +180,31 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		}
 	}
 
+	const send = responses && respectRetryAfter(responses, (until) => {
+		const when = new Date(until).toLocaleString();
+		tui?.notify(`sference: waiting until ${when} to retry. Interrupt to cancel.`, "info");
+	});
+
 	pi.registerProvider(PROVIDER_ID, {
 		name: "sference",
 		baseUrl: BASE_URL,
 		apiKey: "$SFERENCE_API_KEY",
 		api: CHAT_API,
-		models: keepUsable(seedModels()),
+		models: pickerModels(seedModels()),
+		streamSimple: send && ((model, context, options) => {
+			// For an unknown --model, Pi clones the first entry, including its
+			// samplingParams. Never let a typo silently buy that model or tier.
+			const apiId = model.samplingParams?.model;
+			const tier = model.samplingParams?.service_tier;
+			if (typeof apiId === "string" && !matchesPickerId(model.id, apiId, tier)) {
+				return lazyStream(model, async () => {
+					throw new Error(`Unknown sference model "${model.id}". Run /sference-refresh and choose a model with /model.`);
+				});
+			}
+			return send(model, context, options);
+		}),
 		...(systemOne ? { classifiers: { [CLASSIFIER_API]: systemOne } } : {}),
-		refreshModels: refreshCatalog,
+		refreshModels: async (context) => pickerModels(await refreshCatalog(context)),
 		oauth: {
 			name: "sference",
 			login: (callbacks) =>
@@ -209,41 +223,88 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		const payload = body as Record<string, unknown>;
 		if (!("input" in payload) || "questions" in payload) return;
 
-		const patch: Record<string, unknown> = {};
-		// The API rejects max_queue_wait_s on background requests, which queue by design.
-		if (payload.max_queue_wait_s === undefined && payload.background !== true) {
-			patch.max_queue_wait_s = MAX_QUEUE_WAIT_S;
+		// Background requests queue by design and reject max_queue_wait_s.
+		if (payload.max_queue_wait_s !== undefined || payload.background === true) return;
+		const wait = queueWaitForTier(payload.service_tier);
+		if (wait !== undefined) return { ...payload, max_queue_wait_s: wait };
+	});
+
+	// response.created confirms the stream is open, not that generation has
+	// started. Show elapsed wait, not a guessed queue position or ETA.
+	// Share one footer and timer. Map order keeps the oldest pending request
+	// visible until its own first output, even when streams finish out of order.
+	const flexWaits = new Map<string, number>();
+	let waitTimer: NodeJS.Timeout | undefined;
+
+	function renderFlexWait(ctx: ExtensionContext) {
+		const started = flexWaits.values().next().value;
+		if (started === undefined) {
+			clearInterval(waitTimer);
+			waitTimer = undefined;
+			ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, undefined);
+			return;
 		}
-		if (serviceTier && payload.service_tier === undefined) patch.service_tier = serviceTier;
-		return Object.keys(patch).length > 0 ? { ...payload, ...patch } : undefined;
+		const seconds = Math.floor((Date.now() - started) / 1000);
+		const elapsed = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+		ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, `flex · waiting ${elapsed}`);
+	}
+
+	function startFlexWait(id: string, ctx: ExtensionContext) {
+		if (ctx.mode !== "tui" || flexWaits.has(id)) return;
+		flexWaits.set(id, Date.now());
+		if (waitTimer) return;
+		renderFlexWait(ctx);
+		waitTimer = setInterval(() => renderFlexWait(ctx), 1000).unref();
+	}
+
+	function stopFlexWait(id: string | undefined, ctx: ExtensionContext) {
+		if (id !== undefined && flexWaits.delete(id)) renderFlexWait(ctx);
+	}
+
+	pi.on("message_update", ({ message }, ctx) => {
+		if (message.role === "assistant" && message.provider === PROVIDER_ID) stopFlexWait(message.responseId, ctx);
+	});
+	pi.on("session_shutdown", (_event, ctx) => {
+		tui = undefined;
+		flexWaits.clear();
+		if (waitTimer) renderFlexWait(ctx);
 	});
 
 	// The served tier is only in the Responses events, and it can differ from
 	// the requested one (flex on an account without flex runs at default).
 	// Track it per response id: streams interleave, and message_end correlates
 	// its message by the same id pi records on the assistant message.
-	pi.on("provider_stream_event", (event) => {
+	pi.on("provider_stream_event", (event, ctx) => {
 		if (event.provider !== PROVIDER_ID) return;
 		const data = event.data as {
 			type?: unknown;
 			response?: { id?: unknown; service_tier?: unknown };
 		} | undefined;
 		if (typeof data?.type !== "string" || !data.type.startsWith("response.")) return;
+		const id = data.response?.id;
+		// Non-agent streams may end without a message_end or a final tier.
+		if (
+			typeof id === "string" &&
+			["response.completed", "response.failed", "response.incomplete", "response.cancelled"].includes(data.type)
+		) {
+			stopFlexWait(id, ctx);
+		}
 		const tier = data.response?.service_tier;
 		if (typeof tier !== "string") return;
 		lastServedTier = tier;
-		const id = data.response?.id;
 		if (typeof id === "string") {
 			if (servedTierByResponseId.size >= MAX_TRACKED_RESPONSE_TIERS) {
 				servedTierByResponseId.clear();
 			}
 			servedTierByResponseId.set(id, tier);
+			if (data.type === "response.created" && tier === "flex") startFlexWait(id, ctx);
 		}
 	});
 
 	pi.on("message_end", (event, ctx) => {
 		const message = event.message;
 		if (message.role !== "assistant" || message.provider !== PROVIDER_ID) return;
+		stopFlexWait(message.responseId, ctx);
 		if (message.api !== CHAT_API || !message.usage) return;
 		const model = ctx.modelRegistry.find(PROVIDER_ID, message.model);
 		if (!model) return;
@@ -254,12 +315,20 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		if (message.responseId !== undefined) {
 			servedTierByResponseId.delete(message.responseId);
 		}
+		const apiId = model.samplingParams?.model;
+		if (model.samplingParams?.service_tier === "flex" && servedTier === "default" && !warnedFlexDowngrade) {
+			warnedFlexDowngrade = true;
+			ctx.ui.notify(
+				"sference served this Flex selection at the default tier. Check that Flex is enabled for your organization.",
+				"warning",
+			);
+		}
 		const cost = costFor(
 			message.usage,
 			model.cost,
 			priceFactor({
 				servedTier,
-				offPeak: offPeakById.get(message.model),
+				offPeak: offPeakById.get(typeof apiId === "string" ? apiId : message.model),
 				requestedAt: message.timestamp,
 			}),
 		);
@@ -277,7 +346,7 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 	});
 
 	pi.on("session_start", (_event, ctx) => {
-		if (serviceTier) ctx.ui.setStatus(TIER_STATUS_KEY, serviceTier);
+		tui = ctx.mode === "tui" ? ctx.ui : undefined;
 		// `sference launch pi` cannot print its "newer sference-cli available"
 		// line itself: pi redraws the terminal on start and the line is lost.
 		// The launcher passes it here instead. It is removed from the environment
@@ -314,35 +383,6 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 		}
 	});
 
-	// The two tiers that change behaviour (auto/default/scale are served at
-	// default). No argument cycles off → flex → priority → off.
-	pi.registerCommand("sference-tier", {
-		description:
-			"Set the sference service tier for this session: flex, priority, or off (cycles when omitted)",
-		handler: async (args, ctx) => {
-			const arg = args.trim().toLowerCase();
-			serviceTier =
-				arg === "flex" || arg === "priority"
-					? arg
-					: arg === "off" || arg === "default"
-						? undefined
-						: serviceTier === undefined
-							? "flex"
-							: serviceTier === "flex"
-								? "priority"
-								: undefined;
-			ctx.ui.setStatus(TIER_STATUS_KEY, serviceTier);
-			ctx.ui.notify(
-				serviceTier === "flex"
-					? "sference flex tier on: discounted tokens, lower scheduling priority"
-					: serviceTier === "priority"
-						? "sference priority tier on: scheduled ahead of default traffic, billed at a premium"
-						: "sference service tier off",
-				"info",
-			);
-		},
-	});
-
 	// pi's `update --models` only refreshes models.json providers, not extension ones.
 	pi.registerCommand("sference-refresh", {
 		description: "Re-fetch the sference model catalog from /v1/models",
@@ -358,7 +398,9 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 					ctx.ui.notify(`sference catalog refresh failed: ${error?.message ?? "aborted"}`, "error");
 					return;
 				}
-				const chat = ctx.modelRegistry.getModelsOfType("chat", PROVIDER_ID).length;
+				const chat = ctx.modelRegistry
+					.getModelsOfType("chat", PROVIDER_ID)
+					.filter((m) => !m.samplingParams?.service_tier).length;
 				const classifiers = ctx.modelRegistry.getModelsOfType("classifier", PROVIDER_ID).length;
 				ctx.ui.notify(
 					`sference catalog refreshed: ${chat} chat, ${classifiers} decision models`,

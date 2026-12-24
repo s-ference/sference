@@ -1,10 +1,10 @@
 /**
  * Mapping from sference's `GET /v1/models` catalog to pi model configs.
  *
- * Pure (type-only imports) so `node --test` runs it without pi installed.
+ * Picker variants are derived locally, never stored in the API catalog.
  */
 
-import type { ProviderModelConfig } from "@earendil-works/pi-coding-agent";
+import { type ProviderModelConfig, VERSION } from "@earendil-works/pi-coding-agent";
 
 import { CHAT_API, CLASSIFIER_API, DEFAULT_MODEL, MAX_OUTPUT_TOKENS } from "./config.ts";
 
@@ -149,30 +149,88 @@ export function usableEntries(
 	);
 }
 
-/**
- * Day-0 catalog, used only until the first /v1/models fetch is persisted.
- * Holds the default model plus `SFERENCE_MODEL` (which `sference launch pi`
- * sets), so `--model` resolves on a first, offline start.
- */
-export function seedModels(selected: string | undefined = process.env.SFERENCE_MODEL): ProviderModelConfig[] {
-	const seed: ProviderModelConfig[] = [
-		fromCatalog({
-			id: DEFAULT_MODEL,
-			display_name: "DeepSeek V4.1 Flash (1017)",
+// Pi 1.8's fuzzy --model resolver prefers the lexically last match, so adding
+// a suffix could silently change the tier and price. 1.9 added rank.
+const [major, minor] = VERSION.split(".").map(Number);
+const rankedPicker = (major ?? 0) > 1 || (major === 1 && (minor ?? 0) >= 9);
+
+function shortId(id: string): string {
+	return id.slice(id.lastIndexOf("/") + 1).toLowerCase();
+}
+
+/** Pi may copy another model's samplingParams when --model isn't found. */
+export function matchesPickerId(id: string, apiId: string, tier: unknown): boolean {
+	const suffix = tier === "flex" || tier === "priority" ? `-${tier}` : "";
+	return id === shortId(apiId) + suffix || id === apiId.toLowerCase() + suffix;
+}
+
+/** Derive Pi ids from canonical catalog entries, including on offline restores. */
+export function pickerModels(models: ProviderModelConfig[]): ProviderModelConfig[] {
+	const counts = new Map<string, number>();
+	for (const model of models) {
+		const id = shortId(model.id);
+		counts.set(id, (counts.get(id) ?? 0) + 1);
+	}
+
+	const base = models.map((model) => {
+		if (model.type === "classifier" || model.type === "image") return model;
+		const short = shortId(model.id);
+		// Keep the lab for ambiguous names, independent of catalog order.
+		const id = counts.get(short) === 1 ? short : model.id.toLowerCase();
+		// Pi merges samplingParams into every Responses request, including
+		// compaction and other calls that don't run extension hooks.
+		return { ...model, id, samplingParams: { ...model.samplingParams, model: model.id } };
+	});
+	if (!rankedPicker) return base;
+
+	const ids = new Set(base.map((model) => model.id.toLowerCase()));
+	const variants: ProviderModelConfig[] = [];
+	for (const model of base) {
+		if (model.type === "classifier" || model.type === "image") continue;
+		for (const tier of ["flex", "priority"]) {
+			const id = `${model.id}-${tier}`;
+			if (ids.has(id)) continue;
+			variants.push({
+				...model,
+				id,
+				rank: tier === "flex" ? 1 : 2,
+				label: tier === "flex" ? "up to 30 min" : "premium",
+				samplingParams: { ...model.samplingParams, service_tier: tier },
+			});
+		}
+	}
+	return [...base, ...variants];
+}
+
+/** Before the first catalog fetch, resolve public short ids without guessing API ids. */
+export function seedModels(): ProviderModelConfig[] {
+	function seed(id: string, name: string, image: boolean, pricing: SferenceCatalogModel["pricing"]) {
+		return fromCatalog({
+			id,
+			display_name: name,
 			context_tokens: 1048576,
-			capabilities: { image_input: { supported: true }, thinking: { supported: true } },
-			pricing: {
-				input_per_million_usd: 0.35,
-				output_per_million_usd: 1.32,
-				cached_input_per_million_usd: 0.03,
-			},
+			capabilities: { image_input: { supported: image }, thinking: { supported: true } },
+			pricing,
+		});
+	}
+
+	const deepseek = {
+		input_per_million_usd: 0.35,
+		output_per_million_usd: 1.32,
+		cached_input_per_million_usd: 0.03,
+	};
+	return [
+		seed(DEFAULT_MODEL, "DeepSeek V4.1 Flash (1214)", true, deepseek),
+		seed("deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash", true, deepseek),
+		seed("zai-org/GLM-5.3", "GLM 5.3", false, {
+			input_per_million_usd: 1.2,
+			output_per_million_usd: 4.2,
+			cached_input_per_million_usd: 0.26,
+		}),
+		seed("zai-org/GLM-5.3-Flash", "GLM 5.3 Flash", true, {
+			input_per_million_usd: 0.2,
+			output_per_million_usd: 0.6,
+			cached_input_per_million_usd: 0.07,
 		}),
 	];
-	const id = selected?.trim();
-	if (id && id !== DEFAULT_MODEL) {
-		// Metadata is unknown until the first fetch; assume a reasoning model so
-		// thinking levels stay available.
-		seed.push(fromCatalog({ id, capabilities: { thinking: { supported: true } } }));
-	}
-	return seed;
 }

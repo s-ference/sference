@@ -10,8 +10,10 @@ mock.module("@earendil-works/pi-ai/providers/all", {
 	namedExports: { builtinProviders: () => [] },
 });
 
+import { type Model, normalizeContext } from "@earendil-works/pi-ai";
+import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
 import sferenceProvider from "../index.ts";
-import { CHAT_API, DEFAULT_MODEL, MAX_QUEUE_WAIT_S, PROVIDER_ID } from "../lib/config.ts";
+import { CHAT_API, DEFAULT_MODEL, PROVIDER_ID } from "../lib/config.ts";
 import {
 	LIST_COST,
 	RATES,
@@ -46,12 +48,64 @@ describe("provider registration", () => {
 		assert.equal(config.baseUrl, "https://api.sference.com/v1");
 		assert.equal(config.apiKey, "$SFERENCE_API_KEY");
 		const models = config.models as Array<{ id: string; type?: string }>;
-		assert.deepEqual(models.map((model) => model.id), [DEFAULT_MODEL]);
-		assert.ok(models.every((model) => model.type !== "classifier"));
+		assert.equal(models[0]?.id, "deepseek-v4.1-flash-1214");
 		assert.equal(typeof config.refreshModels, "function");
 		assert.equal(typeof (config.oauth as { login: unknown }).login, "function");
 		// Without a System One adapter there is nothing to register decisions on.
 		assert.equal("classifiers" in config, false);
+	});
+});
+
+describe("model tiers", () => {
+	it("sends the real id and applies the tier and queue limit of only the selected model", async () => {
+		const { providers, fire } = await start();
+		const config = providers.get(PROVIDER_ID)!;
+		const models = config.models as Model<"openai-responses">[];
+		const requests: Record<string, unknown>[] = [];
+		for (const id of ["glm-5.3-flex", "glm-5.3-priority", "glm-5.3", "deepseek-v4.1-flash-1214"]) {
+			const entry = models.find((m) => m.id === id);
+			assert.ok(entry, id);
+			const model = { ...entry, provider: PROVIDER_ID, baseUrl: "https://example.invalid/v1" };
+			const result = await streamSimple(model, normalizeContext({ messages: [] }), {
+				apiKey: "test",
+				onPayload: (payload) => fire("before_provider_request", { model }, { payload }),
+				fetch: async (_url, init) => {
+					requests.push(JSON.parse(String(init?.body)));
+					return new Response('data: {"type":"response.completed","response":{"status":"completed"}}\n\n', {
+						headers: { "content-type": "text/event-stream" },
+					});
+				},
+			}).result();
+			assert.equal(result.stopReason, "stop", result.errorMessage);
+		}
+		assert.deepEqual(
+			requests.map(({ model, service_tier, max_queue_wait_s }) => [model, service_tier, max_queue_wait_s]),
+			[
+				["zai-org/GLM-5.3", "flex", undefined],
+				["zai-org/GLM-5.3", "priority", 300],
+				["zai-org/GLM-5.3", undefined, 300],
+				["deepseek-ai/DeepSeek-V4.1-Flash-1214", undefined, 300],
+			],
+		);
+	});
+
+	it("warns once if the account serves a Flex selection at the default rate", async () => {
+		const harness = await start();
+		const models = harness.providers.get(PROVIDER_ID)!.models as Model<"openai-responses">[];
+		const entry = models.find((m) => m.id === "glm-5.3-flex")!;
+		const model = { ...entry, provider: PROVIDER_ID };
+		const warnings: string[] = [];
+		const ctx = {
+			modelRegistry: { find: () => model },
+			ui: { notify: (text: string) => warnings.push(text) },
+		};
+		for (const responseId of ["a", "b"]) {
+			serveTier(harness, responseId, "default");
+			const message = { ...assistantMessage({ responseId, piCostTotal: LIST_COST }), model: model.id };
+			harness.fire("message_end", ctx, { message });
+		}
+		assert.equal(warnings.length, 1);
+		assert.match(warnings[0]!, /default/);
 	});
 });
 
@@ -61,7 +115,7 @@ describe("before_provider_request", () => {
 		const patched = fire("before_provider_request", beforeProviderCtx, { payload: { input: "hi" } }) as
 			| Record<string, unknown>
 			| undefined;
-		assert.equal(patched?.max_queue_wait_s, MAX_QUEUE_WAIT_S);
+		assert.equal(patched?.max_queue_wait_s, 300);
 		assert.equal("service_tier" in (patched ?? {}), false);
 	});
 
@@ -75,6 +129,16 @@ describe("before_provider_request", () => {
 		assert.equal(fire("before_provider_request", beforeProviderCtx, { payload: { state: {}, questions: [] } }), undefined);
 	});
 
+	it("lets a payload select unbounded flex or supply its own admission limit", async () => {
+		const { fire } = await start();
+		const payload = { input: "hi", stream: true, service_tier: "flex" };
+		assert.equal(fire("before_provider_request", beforeProviderCtx, { payload }), undefined);
+		assert.equal(
+			fire("before_provider_request", beforeProviderCtx, { payload: { ...payload, max_queue_wait_s: 30 } }),
+			undefined,
+		);
+	});
+
 	it("ignores other providers", async () => {
 		const { fire } = await start();
 		assert.equal(
@@ -82,51 +146,52 @@ describe("before_provider_request", () => {
 			undefined,
 		);
 	});
+});
 
-	it("patches service_tier as /sference-tier selects it, and clears it on off", async () => {
-		const { fire, commands } = await start();
-		const statuses: Array<[string, string | undefined]> = [];
-		const ui = {
-			setStatus: (key: string, value?: string) => statuses.push([key, value]),
-			notify: () => {},
+describe("flex wait in the TUI", () => {
+	it("shows the oldest overlapping wait until output, cancellation or a terminal event", async (t) => {
+		t.mock.timers.enable({ apis: ["Date", "setInterval"] });
+		const { fire } = await start();
+		const statuses: Array<string | undefined> = [];
+		const ctx = {
+			...beforeProviderCtx,
+			mode: "tui",
+			ui: { setStatus: (_key: string, value?: string) => statuses.push(value), notify: () => {} },
+			modelRegistry: registryWith(RATES),
 		};
-		const tierCommand = commands.get("sference-tier")!;
-		const patch = () =>
-			fire("before_provider_request", beforeProviderCtx, { payload: { input: "hi" } }) as
-				| Record<string, unknown>
-				| undefined;
-
-		// No argument cycles off → flex → priority → off.
-		await tierCommand.handler("", { ui } as never);
-		let patched = patch();
-		assert.equal(patched?.service_tier, "flex");
-		assert.equal(patched?.max_queue_wait_s, MAX_QUEUE_WAIT_S);
-		await tierCommand.handler("", { ui } as never);
-		patched = patch();
-		assert.equal(patched?.service_tier, "priority");
-		await tierCommand.handler("", { ui } as never);
-		assert.equal("service_tier" in (patch() ?? {}), false);
-
-		// Explicit args select and clear; a payload that already chose a tier keeps it.
-		await tierCommand.handler("priority", { ui } as never);
-		const chosen = fire("before_provider_request", beforeProviderCtx, {
-			payload: { input: "hi", service_tier: "default" },
-		}) as Record<string, unknown> | undefined;
-		assert.equal(chosen?.service_tier, "default");
-		await tierCommand.handler("flex", { ui } as never);
-		assert.equal(patch()?.service_tier, "flex");
-		await tierCommand.handler("off", { ui } as never);
-		assert.equal("service_tier" in (patch() ?? {}), false);
-
-		// The status line mirrors the tier on the extension's key.
-		assert.deepEqual(statuses, [
-			["sference-tier", "flex"],
-			["sference-tier", "priority"],
-			["sference-tier", undefined],
-			["sference-tier", "priority"],
-			["sference-tier", "flex"],
-			["sference-tier", undefined],
-		]);
+		const created = (id: string) =>
+			fire("provider_stream_event", ctx, {
+				provider: PROVIDER_ID,
+				api: CHAT_API,
+				data: { type: "response.created", response: { id, service_tier: "flex" } },
+			});
+		const message = assistantMessage({ responseId: "resp_a", piCostTotal: 0 });
+		created("resp_a");
+		fire("message_end", ctx, { message: { ...message, responseId: "resp_b" } });
+		t.mock.timers.tick(1_800_000);
+		assert.match(statuses.at(-1) ?? "", /waiting 30m 00s/);
+		// A second request is still queued when the first starts generating.
+		created("resp_c");
+		t.mock.timers.tick(2_000);
+		assert.match(statuses.at(-1) ?? "", /waiting 30m 02s/);
+		fire("message_update", ctx, { message });
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 02s/);
+		fire("message_end", ctx, { message });
+		t.mock.timers.tick(1_000);
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 03s/);
+		fire("message_end", ctx, { message: { ...message, responseId: "resp_c", stopReason: "aborted" } });
+		assert.equal(statuses.at(-1), undefined);
+		// A background request may only emit a terminal provider event.
+		created("resp_d");
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 00s/);
+		fire("provider_stream_event", ctx, {
+			provider: PROVIDER_ID,
+			data: { type: "response.failed", response: { id: "resp_d" } },
+		});
+		assert.equal(statuses.at(-1), undefined);
+		const count = statuses.length;
+		t.mock.timers.tick(10_000);
+		assert.equal(statuses.length, count);
 	});
 });
 
@@ -223,24 +288,27 @@ describe("refreshModels", () => {
 			],
 		});
 		const { context, publications } = refreshContext();
-		const models = (await refreshModels(context)) as Array<{ id: string; type?: string; provider?: string }>;
+		const models = (await refreshModels(context)) as Model<"openai-responses">[];
 		// Chat only: without an adapter the decision model is dropped, and
 		// retired/embedding entries never make it through.
-		assert.deepEqual(models.map((model) => model.id), [DEFAULT_MODEL]);
+		assert.equal(models.length, 3);
 		assert.equal(models[0]?.provider, PROVIDER_ID);
 		assert.equal(fetchCalls[0]?.url, "https://api.sference.com/v1/models");
 		assert.deepEqual(fetchCalls[0]?.headers, { Authorization: "Bearer sk_test" });
 		const persisted = (publications[0] as { persist: { models: unknown[]; checkedAt: number } }).persist;
 		assert.equal(persisted.models.length, 1);
 
-		// The off-peak window from the catalog now prices this factory's messages.
-		const ctx = { modelRegistry: registryWith(RATES) };
-		const priced = rewrittenCost(
-			harness.fire("message_end", ctx, {
-				message: assistantMessage({ piCostTotal: LIST_COST, timestamp: Date.now() }),
-			}),
-		);
-		assert.ok(Math.abs((priced ?? NaN) - LIST_COST * 0.5) < 1e-12);
+		// Off-peak beats Flex and multiplies with the Priority premium.
+		for (const [tier, factor] of [["default", 0.5], ["flex", 0.5], ["priority", 0.65]] as const) {
+			const id = tier === "default" ? "deepseek-v4.1-flash-1214" : `deepseek-v4.1-flash-1214-${tier}`;
+			const model = models.find((entry) => entry.id === id);
+			assert.ok(model);
+			const ctx = { modelRegistry: { find: () => model } };
+			serveTier(harness, "resp", tier);
+			const message = { ...assistantMessage({ piCostTotal: LIST_COST, responseId: "resp" }), model: model.id };
+			const priced = rewrittenCost(harness.fire("message_end", ctx, { message }));
+			assert.ok(Math.abs((priced ?? NaN) - LIST_COST * factor) < 1e-12);
+		}
 	});
 
 	it("re-stamps a fresh stored catalog without a fetch", async () => {
@@ -273,7 +341,7 @@ describe("refreshModels", () => {
 		}>;
 		assert.equal(fetchCalls.length, 0);
 		// Stored entries are re-stamped with the provider fields and compat.
-		const chat = models.find((model) => model.id === "x/chat");
+		const chat = models.find((model) => model.id === "chat");
 		assert.equal(chat?.provider, PROVIDER_ID);
 		assert.equal(chat?.api, CHAT_API);
 		assert.equal(chat?.baseUrl, "https://api.sference.com/v1");
@@ -288,7 +356,7 @@ describe("refreshModels", () => {
 		const harness = await start();
 		const refreshModels = harness.providers.get(PROVIDER_ID)!.refreshModels as (context: unknown) => Promise<unknown>;
 		const offline = (await refreshModels({ allowNetwork: false })) as Array<{ id: string }>;
-		assert.deepEqual(offline.map((model) => model.id), [DEFAULT_MODEL]);
+		assert.equal(offline[0]?.id, "deepseek-v4.1-flash-1214");
 
 		stubFetch(503, {});
 		await assert.rejects(refreshModels(refreshContext().context), /503/u);
@@ -311,7 +379,7 @@ describe("refreshModels", () => {
 		const { context } = refreshContext({ force: false, stored });
 		const models = (await refreshModels(context)) as Array<{ id: string; provider?: string }>;
 		assert.equal(fetchCalls.length, 0);
-		assert.deepEqual(models.map((model) => model.id), ["x/stored"]);
+		assert.deepEqual(models.map((model) => model.id), ["stored", "stored-flex", "stored-priority"]);
 		assert.equal(models[0]?.provider, PROVIDER_ID);
 
 		// A forced refresh (/sference-refresh) retries immediately.
@@ -319,7 +387,7 @@ describe("refreshModels", () => {
 		const forced = refreshContext({ force: true, stored });
 		const fresh = (await refreshModels(forced.context)) as Array<{ id: string }>;
 		assert.equal(fetchCalls.length, 1);
-		assert.deepEqual(fresh.map((model) => model.id), ["x/fresh"]);
+		assert.deepEqual(fresh.map((model) => model.id), ["fresh", "fresh-flex", "fresh-priority"]);
 	});
 });
 

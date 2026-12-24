@@ -18,7 +18,7 @@ mock.module("@earendil-works/pi-ai/providers/all", {
 });
 
 import sferenceProvider from "../index.ts";
-import { CLASSIFIER_API, DEFAULT_MODEL, PROVIDER_ID } from "../lib/config.ts";
+import { CLASSIFIER_API, PROVIDER_ID } from "../lib/config.ts";
 
 function mockPi() {
 	const providers = new Map<string, Record<string, unknown>>();
@@ -46,7 +46,6 @@ describe("with a System One adapter", () => {
 
 		// The seed catalog stays chat-only; decisions arrive with /v1/models.
 		const models = config.models as Array<{ id: string; type?: string }>;
-		assert.deepEqual(models.map((model) => model.id), [DEFAULT_MODEL]);
 		assert.ok(models.every((model) => model.type !== "classifier"));
 	});
 
@@ -70,6 +69,7 @@ describe("with a System One adapter", () => {
 			type?: string;
 			compat?: Record<string, unknown>;
 		}>;
+		assert.deepEqual(models.map((m) => m.id).sort(), ["chat", "chat-flex", "chat-priority", "x/decide"]);
 		const decide = models.find((model) => model.id === "x/decide");
 		assert.equal(decide?.type, "classifier");
 		assert.equal(decide?.api, CLASSIFIER_API);

@@ -1,6 +1,6 @@
 {
 	"name": "@sference/pi",
-	"version": "0.12.0",
+	"version": "0.13.0",
 	"description": "sference provider for pi: live /v1/models catalog (chat and decision models), SSO login, queue-wait tuning, flex/priority tiers and off-peak cost accounting. Published in lockstep with the sference CLI, which installs it on `sference launch pi`; `pi update --extensions` moves it forward.",
 	"type": "module",
 	"license": "Apache-2.0",
@@ -28,8 +28,8 @@
 		"@earendil-works/pi-coding-agent": "*"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-ai": "1.8.0",
-		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@earendil-works/pi-ai": "1.9.0",
+		"@earendil-works/pi-coding-agent": "1.9.0",
 		"@types/node": "^22.18.0",
 		"typescript": "~5.9.0"
 	}

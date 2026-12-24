@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { fromCatalog, seedModels, usableEntries } from "../lib/catalog.ts";
-import { DEFAULT_MODEL, MAX_OUTPUT_TOKENS } from "../lib/config.ts";
+import { fromCatalog, pickerModels, usableEntries } from "../lib/catalog.ts";
+import { MAX_OUTPUT_TOKENS } from "../lib/config.ts";
 
 // Shapes as GET /v1/models serves them.
 const deepseek = {
@@ -119,16 +119,19 @@ describe("usableEntries", () => {
 	});
 });
 
-describe("seedModels", () => {
-	it("holds the default model, plus the launcher's selection when it differs", () => {
-		assert.deepEqual(
-			seedModels(undefined).map((model) => model.id),
-			[DEFAULT_MODEL],
+describe("pickerModels", () => {
+	it("disambiguates identical short ids and never shadows a real model with a tier suffix", () => {
+		const models = pickerModels(
+			["one/Chat", "two/chat", "three/Other", "three/Other-Flex"].map((id) => fromCatalog({ id })),
 		);
-		assert.deepEqual(
-			seedModels("zai-org/GLM-5.3").map((model) => model.id),
-			[DEFAULT_MODEL, "zai-org/GLM-5.3"],
-		);
-		assert.equal(seedModels(DEFAULT_MODEL).length, 1);
+		const ids = models.map((m) => m.id);
+		assert.equal(ids.length, new Set(ids).size);
+		assert.ok(!ids.includes("chat"));
+		for (const [id, wire] of [["one/chat", "one/Chat"], ["two/chat", "two/chat"], ["other-flex", "three/Other-Flex"]]) {
+			const model = models.find((m) => m.id === id);
+			assert.ok(model && "samplingParams" in model);
+			assert.equal(model.samplingParams?.model, wire);
+			assert.equal(model.samplingParams?.service_tier, undefined);
+		}
 	});
 });

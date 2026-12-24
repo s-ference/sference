@@ -32,17 +32,20 @@ export const CHAT_API = "openai-responses";
 /** sference's `/v1/decisions` speaks System One; pi's adapter posts to the `/v1/systemone` alias. */
 export const CLASSIFIER_API = "typesafe-system-one";
 
-/** Same default as `sference launch` (a pinned snapshot, not the retiring alias). */
-export const DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1017";
+/** Canonical API id for the Pi launcher's pinned snapshot. */
+export const DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4.1-Flash-1214";
+
+const requestedQueueWait = positiveIntFromEnv("SFERENCE_MAX_QUEUE_WAIT_S", 0);
 
 /**
- * Queue admission ceiling, injected as `max_queue_wait_s` (API range 5–300).
- * Without it streaming requests fail once the queue projects past 60s.
+ * Default and priority get the full API allowance (5–300s). Flex's deliberate
+ * hold can exceed even that. Without a client bound the server opens SSE
+ * immediately and sends keepalives instead of parking the HTTP headers.
  */
-export const MAX_QUEUE_WAIT_S = Math.min(
-	Math.max(positiveIntFromEnv("SFERENCE_MAX_QUEUE_WAIT_S", 300), 5),
-	300,
-);
+export function queueWaitForTier(tier: unknown): number | undefined {
+	if (requestedQueueWait) return Math.min(Math.max(requestedQueueWait, 5), 300);
+	return tier === "flex" ? undefined : 300;
+}
 
 /**
  * pi's own output budget (compaction reserve, context math). Not sent: the
@@ -81,17 +84,6 @@ export const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;
  * we make one attempt and let the next refresh retry).
  */
 export const CATALOG_TIMEOUT_S = positiveIntFromEnv("SFERENCE_CATALOG_TIMEOUT_S", 10);
-
-/**
- * Only `flex` and `priority` change behaviour; `auto`/`default`/`scale` are
- * served at the default tier. Priority is rejected (400) on accounts
- * without the tier enabled.
- */
-const requestedServiceTier = process.env.SFERENCE_SERVICE_TIER;
-export const DEFAULT_SERVICE_TIER: "flex" | "priority" | undefined =
-	requestedServiceTier === "flex" || requestedServiceTier === "priority"
-		? requestedServiceTier
-		: undefined;
 
 /**
  * Device-flow client. The platform registers `sference-cli` and
