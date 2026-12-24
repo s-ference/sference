@@ -426,6 +426,85 @@ def test_create_decision_rejects_unknown_question_type() -> None:
         )
 
 
+def test_create_decision_sends_assets_instead_of_images() -> None:
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            status_code=200,
+            json=json.loads(
+                (FIXTURES / "createDecision" / "200.json").read_text(encoding="utf-8")
+            ),
+        )
+
+    with SferenceClient(
+        transport=httpx.MockTransport(handler), api_key="tok"
+    ) as client:
+        client.create_decision(
+            model="Cloudflare/clef",
+            state="What is in the photo: <dog>?",
+            questions={"species": {"type": "noul"}},
+            assets={
+                "<dog>": {"format": "png", "data_base64": "eA=="},
+                "<cat>": {
+                    "type": "image",
+                    "format": "jpeg",
+                    "data_base64": "eQ==",
+                },
+            },
+        )
+
+    assert captured["assets"] == {
+        "<dog>": {"type": "image", "format": "png", "data_base64": "eA=="},
+        "<cat>": {"type": "image", "format": "jpeg", "data_base64": "eQ=="},
+    }
+    assert "images" not in captured
+
+
+def test_create_decision_rejects_images_and_assets_together() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("must not reach the API")
+
+    with (
+        SferenceClient(transport=httpx.MockTransport(handler), api_key="tok") as client,
+        pytest.raises(ValueError, match="not both"),
+    ):
+        client.create_decision(
+            model="Cloudflare/clef",
+            state="x",
+            questions={"q": {"type": "noul"}},
+            images=["data:image/png;base64,eA=="],
+            assets={"<img>": {"format": "png", "data_base64": "eA=="}},
+        )
+
+
+def test_list_streams_pages_with_limit_and_cursor() -> None:
+    seen: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(
+            params=dict(request.url.params),
+            path=request.url.path,
+        )
+        return httpx.Response(
+            status_code=200,
+            json={"items": [], "next_cursor": None},
+        )
+
+    with SferenceClient(
+        transport=httpx.MockTransport(handler), api_key="tok"
+    ) as client:
+        page = client.list_streams(limit=5, cursor="abc")
+
+    assert seen == {
+        "path": "/v1/streams",
+        "params": {"limit": "5", "cursor": "abc"},
+    }
+    assert page.next_cursor is None
+    assert page.items == []
+
+
 def test_checkpoint_roundtrip(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     from sference_sdk.checkpoint import (
         clear_checkpoint,

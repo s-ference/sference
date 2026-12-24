@@ -22,6 +22,7 @@ from .models import (
     BatchCreatePayload,
     CreateDecisionPayload,
     CreateEmbeddingPayload,
+    DecisionAsset,
     DecisionImage,
     DecisionQuestion,
     EmbeddingEncodingFormat,
@@ -222,6 +223,7 @@ class BaseClient:
         state: Any,
         questions: Mapping[str, DecisionQuestion | Mapping[str, Any]],
         images: Sequence[str | DecisionImage | Mapping[str, Any]] | None,
+        assets: Mapping[str, DecisionAsset | Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         payload = CreateDecisionPayload.model_validate(
             {
@@ -229,10 +231,16 @@ class BaseClient:
                 "state": state,
                 "questions": dict(questions),
                 "images": list(images or []),
+                "assets": None if assets is None else dict(assets),
             }
         )
         return payload.model_dump(
-            mode="json", exclude={"images"} if images is None else set()
+            mode="json",
+            exclude={
+                name
+                for name, value in (("images", images), ("assets", assets))
+                if value is None
+            },
         )
 
     @classmethod

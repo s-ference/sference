@@ -31,6 +31,7 @@ from .models import (
     BatchResults,
     BillingBalanceResponse,
     BillingSummaryResponse,
+    DecisionAsset,
     DecisionImage,
     DecisionQuestion,
     DecisionResponse,
@@ -222,6 +223,7 @@ class SferenceClient(BaseClient):
         state: Any,
         questions: Mapping[str, DecisionQuestion | Mapping[str, Any]],
         images: Sequence[str | DecisionImage | Mapping[str, Any]] | None = None,
+        assets: Mapping[str, DecisionAsset | Mapping[str, Any]] | None = None,
     ) -> DecisionResponse:
         """Answer up to 64 questions about ``state`` in one realtime call (POST /v1/decisions).
 
@@ -229,9 +231,17 @@ class SferenceClient(BaseClient):
         instances or plain dicts with a ``type`` of ``choice``, ``score`` or ``noul``.
         ``images`` accepts up to four PNG/JPEG/WebP data URLs or objects with
         ``content_type`` and ``base64``. Limits: 4 MiB/16 MP each, 8 MiB total.
+        ``assets`` is the System One alternative: up to four PNG/JPEG images keyed
+        by a reference string that appears in ``state``, instructions or criteria,
+        each as ``{"format": "png", "data_base64": ...}``. Send images or assets,
+        not both.
         """
         payload = self._decision_payload(
-            model=model, state=state, questions=questions, images=images
+            model=model,
+            state=state,
+            questions=questions,
+            images=images,
+            assets=assets,
         )
         return self._call(
             DecisionResponse,
@@ -300,8 +310,12 @@ class SferenceClient(BaseClient):
             Stream, "POST", "/v1/streams", {"name": name, "window": window}
         )
 
-    def list_streams(self) -> StreamList:
-        return self._call(StreamList, "GET", "/v1/streams")
+    def list_streams(
+        self, *, limit: int | None = None, cursor: str | None = None
+    ) -> StreamList:
+        """List streams (GET /v1/streams); pass ``cursor=page.next_cursor`` for the next page."""
+        params = self._params(limit=limit, cursor=cursor)
+        return self._call(StreamList, "GET", "/v1/streams", params=params)
 
     def get_stream(self, stream_id: str) -> Stream:
         return self._call(Stream, "GET", f"/v1/streams/{stream_id}")
