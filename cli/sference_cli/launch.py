@@ -1500,11 +1500,11 @@ def register_launch_commands(app: typer.Typer) -> None:
     )
     def pi(
         ctx: typer.Context,
-        model: str | None = typer.Option(
-            None,
+        model: str = typer.Option(
+            PI_DEFAULT_MODEL,
             "--model",
             "-m",
-            help=f"Pi model id (default: SFERENCE_MODEL or {PI_DEFAULT_MODEL}).",
+            help="Pi picker ID, e.g. glm-5.3-flex. Pi ignores SFERENCE_MODEL.",
         ),
         base_url: str | None = typer.Option(
             None,
@@ -1530,13 +1530,10 @@ def register_launch_commands(app: typer.Typer) -> None:
         trailing args are forwarded to Pi, e.g. ``sference launch pi --
         /path/to/project``.
         """
-        # SFERENCE_MODEL is shared with the other launchers and names an
-        # API model. Explicit --model values are already Pi picker ids.
-        catalog_id = os.environ.get("SFERENCE_MODEL", "").strip()
         launch_pi(
             api_key=_optional_launcher_credential(),
             base_url=resolve_openai_base_url(base_url),
-            model=model or _pi_short_id(catalog_id) or PI_DEFAULT_MODEL,
+            model=model,
             pi_args=_forwarded_args(ctx),
             dry_run=dry_run,
         )

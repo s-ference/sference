@@ -112,7 +112,7 @@ sference responses tail --stream-id <stream_id>
 | `SFERENCE_API_KEY` | API key (or access token); used when the device is not signed in via `sference auth login` |
 | `SFERENCE_BASE_URL` | API base URL for every command (default `https://api.sference.com`; same as `--base-url`) |
 | `SFERENCE_CONSOLE_URL` | Console URL the device-flow approval page opens on (default: server-provided) |
-| `SFERENCE_MODEL` | Default API model ID for commands and launchers. Pi converts it to a short picker ID. |
+| `SFERENCE_MODEL` | Default API model ID for commands and launchers except Pi. |
 | `SFERENCE_STREAM_CACHE` | Optional path to the stream resumable-cache file (default `~/.sference/stream_cache.json`) |
 | `SFERENCE_STREAM_CHECKPOINTS` | Optional path for **`responses tail`** event checkpoints (default `~/.sference/stream_checkpoints.json`) |
 | `SFERENCE_NO_UPDATE_CHECK` | Set to `1` to turn off the [update notice](#upgrading) |
@@ -157,7 +157,7 @@ All launchers fill their model picker from the live `GET /v1/models` catalog (te
 
 Requires the [Pi CLI](https://pi.dev/docs) on `PATH`. The extension ships as the npm package [`@sference/pi`](https://www.npmjs.com/package/@sference/pi), the sference npm organization's scope, published in lockstep with this CLI (same version number). The launcher installs the package unpinned — `pi install npm:@sference/pi` — so `pi update --extensions` can update the extension independently of the CLI, and plain `pi` keeps working between launches. CLI versions up to 0.7.0 bundled the extension into `~/.pi/agent/extensions/sference/` (`PI_CODING_AGENT_DIR` is respected); the launcher retires that copy once the npm package is declared, and leaves any copy it did not install in place with a note (the extension itself keeps the two from double-registering). If npm is unreachable, the launcher keeps whatever already serves pi — the installed package or the local copy — and warns. It then execs `pi --provider sference --model <id> --models sference/**`. The `--models sference/**` flag limits pi's `/model` picker and Ctrl+P cycling to Sference models.
 
-Pi defaults to `deepseek-v4.1-flash-1214`. The launcher converts a shared catalog ID like `SFERENCE_MODEL=zai-org/GLM-5.3` to `glm-5.3` for Pi. An explicit `--model` takes precedence and uses the exact Pi picker ID. Use it to select a tier or to specify a lab prefix when two labs share a name. The API still receives the full catalog ID.
+Pi ignores `SFERENCE_MODEL` and defaults to `deepseek-v4.1-flash-1214`. To choose another model or tier, pass the exact Pi picker ID with `--model`, including the lab prefix if two labs share a name. The API still receives the full catalog ID.
 
 What the extension does:
 

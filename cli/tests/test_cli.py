@@ -1652,17 +1652,17 @@ def test_pi_installs_the_published_package_and_execs_pi(monkeypatch, pi_home: Pa
 
 
 @pytest.mark.parametrize(
-    ("args", "expected"),
+    ("env_model", "args", "expected"),
     [
-        ([], "glm-5.3"),
-        (["--model", "glm-5.3-flex"], "glm-5.3-flex"),
-        (["--model", "lab/chat-priority"], "lab/chat-priority"),
+        ("zai-org/GLM-5.3", [], "deepseek-v4.1-flash-1214"),
+        ("glm-5.3-priority", [], "deepseek-v4.1-flash-1214"),
+        ("zai-org/GLM-5.3", ["--model", "glm-5.3-flex"], "glm-5.3-flex"),
     ],
 )
-def test_pi_translates_catalog_env_but_preserves_explicit_picker_ids(
-    monkeypatch, pi_home: Path, args, expected
+def test_pi_ignores_sference_model_but_accepts_explicit_picker_ids(
+    monkeypatch, pi_home: Path, env_model, args, expected
 ):
-    monkeypatch.setenv("SFERENCE_MODEL", "zai-org/GLM-5.3")
+    monkeypatch.setenv("SFERENCE_MODEL", env_model)
     result, calls, _ = _launch_pi(monkeypatch, pi_home, *args)
     assert result.exit_code == 0, result.output
     cmd, _ = calls[0]

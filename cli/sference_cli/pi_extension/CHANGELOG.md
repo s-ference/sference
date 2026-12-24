@@ -5,7 +5,8 @@
 - Use short, lowercase chat IDs in Pi. For example, use `glm-5.3` instead
   of `zai-org/GLM-5.3`. Rename saved selections and `modelOverrides` keys
   to match. Decision IDs and API requests keep the catalog IDs.
-  The Pi launcher now defaults to `deepseek-v4.1-flash-1214`.
+  The Pi launcher ignores `SFERENCE_MODEL` and defaults to
+  `deepseek-v4.1-flash-1214` unless you pass `--model`.
 
 - Select the tier by model in `/model` or with `--model` (pi 1.9+). Choose
   the ordinary chat model for realtime or its `-flex` or `-priority` variant.
