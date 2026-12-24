@@ -247,6 +247,7 @@ def launch_claude_code(
 # so the spec replaces any versioned declaration of the same package).
 PI_PACKAGE = "@sference/pi"
 PI_PACKAGE_SPEC = f"npm:{PI_PACKAGE}"
+PI_DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
 # Directory that pre-npm launchers (<= 0.7.0) bundled the extension into.
 # It still exists on machines that used them; the digest marker identifies
 # the copy this CLI wrote, which the launcher retires once the npm package
@@ -437,8 +438,7 @@ def launch_pi(
         raise typer.Exit(code=1)
 
     # `--models sference/**` scopes the /model picker (and Ctrl+P cycling) to
-    # Sference. `**` is required: pi matches patterns against
-    # `provider/modelId`, Sference ids contain a slash, and `*` does not cross it.
+    # Sference, including lab-qualified ids when short names collide.
     cmd = [
         pi_bin,
         "--provider",
@@ -468,7 +468,6 @@ def launch_pi(
     if dry_run:
         typer.echo(f"package: {PI_PACKAGE_SPEC} (pi update --extensions updates it)")
         typer.echo(f"SFERENCE_BASE_URL={base_url}")
-        typer.echo(f"SFERENCE_MODEL={model}")
         if stored:
             typer.echo("credential: pi's stored Sference login")
         elif api_key:
@@ -504,10 +503,7 @@ def launch_pi(
         )
 
     env = os.environ.copy()
-    # The extension reads these: the host, and the model to seed before its
-    # first catalog fetch so `--model` resolves even offline.
     env["SFERENCE_BASE_URL"] = base_url
-    env["SFERENCE_MODEL"] = model
     # A login pi stored itself (auth.json) is what it should run on; otherwise
     # only the sk_ key chosen above.
     env.pop("SFERENCE_API_KEY", None)
@@ -1487,11 +1483,12 @@ def register_launch_commands(app: typer.Typer) -> None:
     )
     def pi(
         ctx: typer.Context,
-        model: str | None = typer.Option(
-            None,
+        model: str = typer.Option(
+            PI_DEFAULT_MODEL,
             "--model",
             "-m",
-            help=f"Catalog model id (default: SFERENCE_MODEL or {DEFAULT_MODEL}).",
+            envvar="SFERENCE_MODEL",
+            help="Pi model id, e.g. glm-5.3 or glm-5.3-flex.",
         ),
         base_url: str | None = typer.Option(
             None,
@@ -1507,8 +1504,8 @@ def register_launch_commands(app: typer.Typer) -> None:
     ) -> None:
         """Run ``pi`` with the Sference extension.
 
-        Installs (or updates) the bundled Sference extension in pi's
-        extensions directory, then execs ``pi --provider sference --model <id>
+        Installs the Sference extension from npm if missing, then execs
+        ``pi --provider sference --model <id>
         --models sference/**``. The extension discovers chat and decision
         models from ``GET /v1/models``, signs in with SSO through ``/login
         sference``, and tunes requests. Until pi has a login of its own, an
@@ -1520,7 +1517,7 @@ def register_launch_commands(app: typer.Typer) -> None:
         launch_pi(
             api_key=_optional_launcher_credential(),
             base_url=resolve_openai_base_url(base_url),
-            model=resolve_model(model),
+            model=model,
             pi_args=_forwarded_args(ctx),
             dry_run=dry_run,
         )

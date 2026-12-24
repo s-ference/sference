@@ -1642,14 +1642,13 @@ def test_pi_installs_the_published_package_and_execs_pi(monkeypatch, pi_home: Pa
         "--provider",
         "sference",
         "--model",
-        launch_mod.DEFAULT_MODEL,
+        "deepseek-v4.1-flash-1214",
         "--models",
         "sference/**",
         "/path/to/project",
     ]
     assert env["SFERENCE_API_KEY"] == "sk_fake_for_tests"
     assert env["SFERENCE_BASE_URL"] == "https://api.sference.com/v1"
-    assert env["SFERENCE_MODEL"] == launch_mod.DEFAULT_MODEL
 
 
 def test_pi_is_quiet_when_the_pinned_version_is_installed(monkeypatch, pi_home: Path):
@@ -1866,7 +1865,7 @@ def test_pi_launches_without_a_credential(monkeypatch, pi_home: Path):
 def test_pi_dry_run_changes_nothing(monkeypatch, pi_home: Path):
     _with_fake_credential(monkeypatch)
     result, execs, pi_calls = _launch_pi(
-        monkeypatch, pi_home, "--dry-run", "--model", "zai-org/GLM-5.3"
+        monkeypatch, pi_home, "--dry-run", "--model", "glm-5.3-flex"
     )
     assert result.exit_code == 0
     assert not execs
@@ -1875,7 +1874,7 @@ def test_pi_dry_run_changes_nothing(monkeypatch, pi_home: Path):
     assert f"package: {_PI_SPEC}" in result.output
     assert "SFERENCE_API_KEY=<redacted>" in result.output
     assert "sk_fake_for_tests" not in result.output
-    assert "--model zai-org/GLM-5.3 --models sference/**" in result.output
+    assert "--model glm-5.3-flex --models sference/**" in result.output
 
 
 def test_pi_missing_binary_exits(monkeypatch):
