@@ -2,7 +2,7 @@
 
 Command-line interface for the sference API (`sference`): batches, streams, responses, decisions, and launchers that point coding agents (Claude Code, Codex, opencode, Pi, Cursor) at sference. It uses the Python SDK (`sference-sdk`) and is published on PyPI as `sference-cli`.
 
-**Default model:** `deepseek-ai/DeepSeek-V4.1-Flash-1017` (DeepSeek V4.1 Flash). Every command that takes `--model` falls back to `SFERENCE_MODEL`, then to this default. Run `sference models` for the live catalog.
+**Default model:** `deepseek-ai/DeepSeek-V4.1-Flash-1017` (DeepSeek V4.1 Flash). Commands that take `--model` fall back to `SFERENCE_MODEL`, then to this default, except for [Pi](#sference-launch-pi), which defaults to `deepseek-v4.1-flash-1214`. Run `sference models` for the live catalog.
 
 ## Installation
 
@@ -112,7 +112,7 @@ sference responses tail --stream-id <stream_id>
 | `SFERENCE_API_KEY` | API key (or access token); used when the device is not signed in via `sference auth login` |
 | `SFERENCE_BASE_URL` | API base URL for every command (default `https://api.sference.com`; same as `--base-url`) |
 | `SFERENCE_CONSOLE_URL` | Console URL the device-flow approval page opens on (default: server-provided) |
-| `SFERENCE_MODEL` | Default model for every command and launcher (default `deepseek-ai/DeepSeek-V4.1-Flash-1017`) |
+| `SFERENCE_MODEL` | Default API model ID for commands and launchers. Pi converts it to a short picker ID. |
 | `SFERENCE_STREAM_CACHE` | Optional path to the stream resumable-cache file (default `~/.sference/stream_cache.json`) |
 | `SFERENCE_STREAM_CHECKPOINTS` | Optional path for **`responses tail`** event checkpoints (default `~/.sference/stream_checkpoints.json`) |
 | `SFERENCE_NO_UPDATE_CHECK` | Set to `1` to turn off the [update notice](#upgrading) |
@@ -157,7 +157,7 @@ All launchers fill their model picker from the live `GET /v1/models` catalog (te
 
 Requires the [Pi CLI](https://pi.dev/docs) on `PATH`. The extension ships as the npm package [`@sference/pi`](https://www.npmjs.com/package/@sference/pi), the sference npm organization's scope, published in lockstep with this CLI (same version number). The launcher installs the package unpinned — `pi install npm:@sference/pi` — so `pi update --extensions` can update the extension independently of the CLI, and plain `pi` keeps working between launches. CLI versions up to 0.7.0 bundled the extension into `~/.pi/agent/extensions/sference/` (`PI_CODING_AGENT_DIR` is respected); the launcher retires that copy once the npm package is declared, and leaves any copy it did not install in place with a note (the extension itself keeps the two from double-registering). If npm is unreachable, the launcher keeps whatever already serves pi — the installed package or the local copy — and warns. It then execs `pi --provider sference --model <id> --models sference/**`. The `--models sference/**` flag limits pi's `/model` picker and Ctrl+P cycling to Sference models.
 
-Pi uses short, lowercase chat IDs. The default is `deepseek-v4.1-flash-1214`; override it with `--model` or `SFERENCE_MODEL`. For example, `glm-5.3` sends `zai-org/GLM-5.3` to the API. If two labs share a name, Pi keeps the lab prefix to distinguish them.
+Pi defaults to `deepseek-v4.1-flash-1214`. The launcher converts a shared catalog ID like `SFERENCE_MODEL=zai-org/GLM-5.3` to `glm-5.3` for Pi. An explicit `--model` takes precedence and uses the exact Pi picker ID. Use it to select a tier or to specify a lab prefix when two labs share a name. The API still receives the full catalog ID.
 
 What the extension does:
 
@@ -171,7 +171,7 @@ What the extension does:
 - **Decision models** use pi's native System One classifier adapter (`POST /v1/systemone`). In codemode, list them with `models.getAvailableOfType("classifier", "sference")` and call `models.classify(model, { state, questions })`. Extensions use `ctx.modelRegistry.classify()`. Image-capable models accept up to 4 PNG, JPEG or WebP images in the call's `images`.
 - **Tier and cost.** Choose the tier in `/model` or with `--model` (Pi 1.9+). Use the ordinary chat model for realtime, or append `-flex` or `-priority` to its ID. Flex discounts tokens (0.7×, `SFERENCE_FLEX_PRICE_FACTOR`) at lower scheduling priority; priority schedules ahead of default traffic at a premium (1.3×, `SFERENCE_PRIORITY_PRICE_FACTOR`). Priority must be enabled for your organization — requests from accounts without it are rejected, not downgraded. Message cost is recomputed at Sference's rates, including the catalog's off-peak discount for requests that arrive in its window: off-peak does not stack with flex (the lower factor wins) but multiplies with the priority premium. A tier is priced only when the response says it was actually served, matched to its own message by the response id (concurrent streams each price correctly).
 - **Long-running loops.** Search for `flex` in `/model` (Pi 1.9+) and choose a chat model ending in `-flex`. This is a local shortcut for the same model with `service_tier: "flex"`. Each request can wait up to 30 minutes, best effort. The footer shows elapsed time until the first output. See [Running on Flex](sference_cli/pi_extension/README.md#running-on-flex).
-- **Upgrading.** Whenever this launcher's extension is the active one, it removes the static `sference` provider (model list and plaintext `apiKey`) that earlier launchers wrote to `models.json`. Your own keys such as `modelOverrides` stay, and they still apply on top of the extension's models.
+- **Upgrading.** Whenever this launcher's extension is the active one, it removes the static `sference` provider (model list and plaintext `apiKey`) that earlier launchers wrote to `models.json`. The launcher leaves your `modelOverrides` untouched. **Rename catalog keys to exact Pi IDs** in `providers.sference.modelOverrides` (for example, `zai-org/GLM-5.3` to `glm-5.3`). Pi ignores unmatched keys. Flex and Priority variants need their own keys.
 
 The extension's tests run with `npm install && npm test` in `cli/sference_cli/pi_extension` (Node 22.19 or later; the factory suites mock pi-ai with `mock.module`, which needs the devDependencies to resolve, and the `--experimental-test-module-mocks` flag the script passes). The devDependencies also pin the pi packages the extension typechecks against (`npm run typecheck`), so a newer pi is adopted deliberately.
 

@@ -1651,6 +1651,24 @@ def test_pi_installs_the_published_package_and_execs_pi(monkeypatch, pi_home: Pa
     assert env["SFERENCE_BASE_URL"] == "https://api.sference.com/v1"
 
 
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], "glm-5.3"),
+        (["--model", "glm-5.3-flex"], "glm-5.3-flex"),
+        (["--model", "lab/chat-priority"], "lab/chat-priority"),
+    ],
+)
+def test_pi_translates_catalog_env_but_preserves_explicit_picker_ids(
+    monkeypatch, pi_home: Path, args, expected
+):
+    monkeypatch.setenv("SFERENCE_MODEL", "zai-org/GLM-5.3")
+    result, calls, _ = _launch_pi(monkeypatch, pi_home, *args)
+    assert result.exit_code == 0, result.output
+    cmd, _ = calls[0]
+    assert cmd[cmd.index("--model") + 1] == expected
+
+
 def test_pi_is_quiet_when_the_pinned_version_is_installed(monkeypatch, pi_home: Path):
     pi_home.mkdir()
     (pi_home / "settings.json").write_text(json.dumps({"packages": [_PI_SPEC]}))
@@ -1791,6 +1809,22 @@ def test_pi_removes_the_provider_block_earlier_launchers_wrote(
     )
     _launch_pi(monkeypatch, pi_home)
     assert json.loads(models_json.read_text()) == {"providers": {}}
+
+
+def test_pi_warns_about_catalog_override_keys_without_overwriting_user_settings(
+    monkeypatch, pi_home: Path
+):
+    pi_home.mkdir()
+    path = pi_home / "models.json"
+    overrides = {"zai-org/GLM-5.3": {"maxTokens": 1}, "glm-5.3": {"maxTokens": 2}}
+    original = json.dumps({"providers": {"sference": {"modelOverrides": overrides}}})
+    path.write_text(original)
+    result, _, _ = _launch_pi(monkeypatch, pi_home)
+    assert result.exit_code == 0, result.output
+    assert "modelOverrides" in result.output
+    assert "zai-org/GLM-5.3" in result.output
+    assert "glm-5.3" in result.output
+    assert path.read_text() == original
 
 
 def test_pi_prefers_its_own_stored_login(monkeypatch, pi_home: Path):

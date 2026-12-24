@@ -149,7 +149,7 @@ describe("before_provider_request", () => {
 });
 
 describe("flex wait in the TUI", () => {
-	it("times only the wait for first output and cleans up on cancellation", async (t) => {
+	it("shows the oldest overlapping wait until output, cancellation or a terminal event", async (t) => {
 		t.mock.timers.enable({ apis: ["Date", "setInterval"] });
 		const { fire } = await start();
 		const statuses: Array<string | undefined> = [];
@@ -170,12 +170,24 @@ describe("flex wait in the TUI", () => {
 		fire("message_end", ctx, { message: { ...message, responseId: "resp_b" } });
 		t.mock.timers.tick(1_800_000);
 		assert.match(statuses.at(-1) ?? "", /waiting 30m 00s/);
-		fire("message_update", ctx, { message });
-		assert.equal(statuses.at(-1), undefined);
-
+		// A second request is still queued when the first starts generating.
 		created("resp_c");
-		assert.match(statuses.at(-1) ?? "", /waiting 0m 00s/);
+		t.mock.timers.tick(2_000);
+		assert.match(statuses.at(-1) ?? "", /waiting 30m 02s/);
+		fire("message_update", ctx, { message });
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 02s/);
+		fire("message_end", ctx, { message });
+		t.mock.timers.tick(1_000);
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 03s/);
 		fire("message_end", ctx, { message: { ...message, responseId: "resp_c", stopReason: "aborted" } });
+		assert.equal(statuses.at(-1), undefined);
+		// A background request may only emit a terminal provider event.
+		created("resp_d");
+		assert.match(statuses.at(-1) ?? "", /waiting 0m 00s/);
+		fire("provider_stream_event", ctx, {
+			provider: PROVIDER_ID,
+			data: { type: "response.failed", response: { id: "resp_d" } },
+		});
 		assert.equal(statuses.at(-1), undefined);
 		const count = statuses.length;
 		t.mock.timers.tick(10_000);

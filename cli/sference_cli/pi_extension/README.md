@@ -27,6 +27,10 @@ If you use the [sference CLI](https://pypi.org/project/sference-cli/), none of t
 - **`/sference-refresh`** — re-fetch the catalog on demand.
 - **Cost accounting that matches the bill**: flex discounts, priority premiums and off-peak windows are applied to the usage pi reports, including for interleaved streams.
 
+## Upgrading to 0.13
+
+Use `sference/glm-5.3` in scoped model lists and `glm-5.3` for `defaultModel` and `models.json` keys under `providers.sference.modelOverrides`. Replace old keys such as `zai-org/GLM-5.3` manually. Pi matches each variant separately, so a `glm-5.3` override does not apply to `glm-5.3-flex`.
+
 ## Running on Flex
 
 Open `/model` and search for `flex`. For example, selecting `glm-5.3-flex` sends `model: "zai-org/GLM-5.3"` and `service_tier: "flex"` to sference. The suffix exists only in pi. Choose the ordinary model to return to realtime. You can also launch directly:
@@ -39,7 +43,7 @@ The [Flex wait budget](https://sference.com/docs/pricing) is **up to 30 minutes 
 
 Leave `SFERENCE_MAX_QUEUE_WAIT_S` unset. On Flex the extension omits the usual 300-second queue limit so the API can start streaming keepalives while you wait. A limit set in the environment or the model's sampling parameters still applies and can reject a request before generation starts.
 
-In the TUI, `flex · waiting 6m 05s` is elapsed time from stream creation until the first output, not an ETA. Use pi's normal interrupt to cancel. The extension doesn't resubmit the turn or switch tiers on a timer. The server can still time out, and pi's normal retry policy applies. If Flex isn't enabled for your organization, the API can serve the request at the default rate. The extension warns once if this happens on a Flex variant.
+In the TUI, `flex · waiting 6m 05s` is elapsed time from stream creation until the first output, not an ETA. If requests overlap, the footer shows the oldest request still waiting. Use pi's normal interrupt to cancel. The extension doesn't resubmit the turn or switch tiers on a timer. The server can still time out, and pi's normal retry policy applies. If Flex isn't enabled for your organization, the API can serve the request at the default rate. The extension warns once if this happens on a Flex variant.
 
 For HTTP 429 or 503, the extension respects `Retry-After` before Pi's next attempt on the same model selection. Time Pi already spent backing off counts toward the wait. You can interrupt it. Pi still controls which errors to retry and how many times (three agent retries by default). No extra retry loop or global timeout changes are needed.
 

@@ -231,33 +231,43 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 
 	// response.created confirms the stream is open, not that generation has
 	// started. Show elapsed wait, not a guessed queue position or ETA.
-	let flexWait: { id: string; timer: NodeJS.Timeout } | undefined;
-	function startFlexWait(id: string, ctx: ExtensionContext) {
-		if (ctx.mode !== "tui" || flexWait) return;
-		const started = Date.now();
-		const render = () => {
-			const seconds = Math.floor((Date.now() - started) / 1000);
-			const elapsed = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
-			ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, `flex · waiting ${elapsed}`);
-		};
-		render();
-		flexWait = { id, timer: setInterval(render, 1000).unref() };
+	// Share one footer and timer. Map order keeps the oldest pending request
+	// visible until its own first output, even when streams finish out of order.
+	const flexWaits = new Map<string, number>();
+	let waitTimer: NodeJS.Timeout | undefined;
+
+	function renderFlexWait(ctx: ExtensionContext) {
+		const started = flexWaits.values().next().value;
+		if (started === undefined) {
+			clearInterval(waitTimer);
+			waitTimer = undefined;
+			ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, undefined);
+			return;
+		}
+		const seconds = Math.floor((Date.now() - started) / 1000);
+		const elapsed = `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+		ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, `flex · waiting ${elapsed}`);
 	}
 
-	function stopFlexWait(ctx: ExtensionContext) {
-		if (!flexWait) return;
-		clearInterval(flexWait.timer);
-		flexWait = undefined;
-		ctx.ui.setStatus(FLEX_WAIT_STATUS_KEY, undefined);
+	function startFlexWait(id: string, ctx: ExtensionContext) {
+		if (ctx.mode !== "tui" || flexWaits.has(id)) return;
+		flexWaits.set(id, Date.now());
+		if (waitTimer) return;
+		renderFlexWait(ctx);
+		waitTimer = setInterval(() => renderFlexWait(ctx), 1000).unref();
+	}
+
+	function stopFlexWait(id: string | undefined, ctx: ExtensionContext) {
+		if (id !== undefined && flexWaits.delete(id)) renderFlexWait(ctx);
 	}
 
 	pi.on("message_update", ({ message }, ctx) => {
-		if (flexWait && message.role === "assistant" && message.responseId === flexWait.id) stopFlexWait(ctx);
+		if (message.role === "assistant" && message.provider === PROVIDER_ID) stopFlexWait(message.responseId, ctx);
 	});
-	pi.on("agent_end", (_event, ctx) => stopFlexWait(ctx));
 	pi.on("session_shutdown", (_event, ctx) => {
 		tui = undefined;
-		stopFlexWait(ctx);
+		flexWaits.clear();
+		if (waitTimer) renderFlexWait(ctx);
 	});
 
 	// The served tier is only in the Responses events, and it can differ from
@@ -271,10 +281,17 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 			response?: { id?: unknown; service_tier?: unknown };
 		} | undefined;
 		if (typeof data?.type !== "string" || !data.type.startsWith("response.")) return;
+		const id = data.response?.id;
+		// Non-agent streams may end without a message_end or a final tier.
+		if (
+			typeof id === "string" &&
+			["response.completed", "response.failed", "response.incomplete", "response.cancelled"].includes(data.type)
+		) {
+			stopFlexWait(id, ctx);
+		}
 		const tier = data.response?.service_tier;
 		if (typeof tier !== "string") return;
 		lastServedTier = tier;
-		const id = data.response?.id;
 		if (typeof id === "string") {
 			if (servedTierByResponseId.size >= MAX_TRACKED_RESPONSE_TIERS) {
 				servedTierByResponseId.clear();
@@ -287,7 +304,7 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 	pi.on("message_end", (event, ctx) => {
 		const message = event.message;
 		if (message.role !== "assistant" || message.provider !== PROVIDER_ID) return;
-		if (flexWait && message.responseId === flexWait.id) stopFlexWait(ctx);
+		stopFlexWait(message.responseId, ctx);
 		if (message.api !== CHAT_API || !message.usage) return;
 		const model = ctx.modelRegistry.find(PROVIDER_ID, message.model);
 		if (!model) return;

@@ -261,6 +261,11 @@ PI_EXTENSION_MARKER = ".sference-cli-managed"
 PI_INSTALL_TIMEOUT_S = 300
 
 
+def _pi_short_id(catalog_id: str) -> str:
+    """Match the extension's shortId for a catalog id, not an explicit Pi id."""
+    return catalog_id.rsplit("/", 1)[-1].lower()
+
+
 def _pi_agent_dir() -> Path:
     agent_dir = os.environ.get("PI_CODING_AGENT_DIR")
     return Path(agent_dir).expanduser() if agent_dir else Path.home() / ".pi" / "agent"
@@ -400,6 +405,18 @@ def _remove_launcher_pi_provider() -> bool:
     block = providers.get("sference") if isinstance(providers, dict) else None
     if not isinstance(block, dict):
         return False
+    # Only the extension has the live catalog and knows which short ids
+    # collide. Never move or merge a user's override onto another model.
+    overrides = block.get("modelOverrides")
+    if isinstance(overrides, dict):
+        for key in overrides:
+            # A lowercase lab-qualified id may be valid. Mixed case never is.
+            if key != key.lower():
+                typer.echo(
+                    f"sference: {path}: modelOverrides key {key!r} won't apply. "
+                    f"Use the exact id from /model (usually {_pi_short_id(key)!r}).",
+                    err=True,
+                )
     stale = [key for key in ("api", "baseUrl", "apiKey", "models") if key in block]
     if not stale:
         return False
@@ -1483,12 +1500,11 @@ def register_launch_commands(app: typer.Typer) -> None:
     )
     def pi(
         ctx: typer.Context,
-        model: str = typer.Option(
-            PI_DEFAULT_MODEL,
+        model: str | None = typer.Option(
+            None,
             "--model",
             "-m",
-            envvar="SFERENCE_MODEL",
-            help="Pi model id, e.g. glm-5.3 or glm-5.3-flex.",
+            help=f"Pi model id (default: SFERENCE_MODEL or {PI_DEFAULT_MODEL}).",
         ),
         base_url: str | None = typer.Option(
             None,
@@ -1514,10 +1530,13 @@ def register_launch_commands(app: typer.Typer) -> None:
         trailing args are forwarded to Pi, e.g. ``sference launch pi --
         /path/to/project``.
         """
+        # SFERENCE_MODEL is shared with the other launchers and names an
+        # API model. Explicit --model values are already Pi picker ids.
+        catalog_id = os.environ.get("SFERENCE_MODEL", "").strip()
         launch_pi(
             api_key=_optional_launcher_credential(),
             base_url=resolve_openai_base_url(base_url),
-            model=model,
+            model=model or _pi_short_id(catalog_id) or PI_DEFAULT_MODEL,
             pi_args=_forwarded_args(ctx),
             dry_run=dry_run,
         )
