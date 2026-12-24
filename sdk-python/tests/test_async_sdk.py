@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -128,3 +129,51 @@ async def test_async_wait_for_response_treats_incomplete_as_terminal() -> None:
     assert resp.status == "incomplete"
     assert resp.incomplete_details is not None
     assert resp.incomplete_details.reason == "max_output_tokens"
+
+
+@pytest.mark.asyncio
+async def test_async_create_decision_sends_assets() -> None:
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            status_code=200,
+            json={
+                "model": "Cloudflare/clef",
+                "answers": {"q": {"type": "noul", "noul": 0.5}},
+                "usage": {"input_tokens": 1},
+            },
+        )
+
+    async with AsyncSferenceClient(
+        transport=httpx.MockTransport(handler), api_key="tok"
+    ) as client:
+        await client.create_decision(
+            model="Cloudflare/clef",
+            state="x",
+            questions={"q": {"type": "noul"}},
+            assets={"<img>": {"format": "png", "data_base64": "eA=="}},
+        )
+
+    assert captured["assets"] == {
+        "<img>": {"type": "image", "format": "png", "data_base64": "eA=="}
+    }
+    assert "images" not in captured
+
+
+@pytest.mark.asyncio
+async def test_async_list_streams_pages_with_limit_and_cursor() -> None:
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(params=dict(request.url.params))
+        return httpx.Response(status_code=200, json={"items": [], "next_cursor": "n1"})
+
+    async with AsyncSferenceClient(
+        transport=httpx.MockTransport(handler), api_key="tok"
+    ) as client:
+        page = await client.list_streams(limit=5, cursor="abc")
+
+    assert seen["params"] == {"limit": "5", "cursor": "abc"}
+    assert page.next_cursor == "n1"

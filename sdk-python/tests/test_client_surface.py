@@ -239,10 +239,11 @@ CASES: dict[str, Case] = {
         status=201,
     ),
     "list_streams": Case(
-        lambda c, _: c.list_streams(),
+        lambda c, _: c.list_streams(limit=5, cursor="c1"),
         "GET",
         "/v1/streams",
-        _fixture("V1StreamsListStreams"),
+        {**_fixture("V1StreamsListStreams"), "next_cursor": None},
+        {"limit": "5", "cursor": "c1"},
     ),
     "get_stream": Case(lambda c, _: c.get_stream("s"), "GET", "/v1/streams/s", _STREAM),
     "archive_stream": Case(

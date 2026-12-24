@@ -198,6 +198,37 @@ decision.answers["refund"].noul  # probability of true
 
 Questions may also be plain dicts (`{"type": "noul"}`). `429` means no decision capacity right now and is safe to retry; `504` means the deadline passed and nothing was charged.
 
+Instead of `images=`, the same images can be sent as `assets=` (System One's
+format): a map of up to four reference strings that appear in `state`,
+instructions or criteria to PNG/JPEG payloads. Every image is placed before the
+state and each reference reads `[image N]` in place, numbered by first
+reference. Send `images` or `assets`, not both.
+
+```python
+decision = client.create_decision(
+    model="Cloudflare/clef",
+    state="What breed is the dog in <photo>?",
+    questions={"breed": {"type": "noul"}},
+    assets={"<photo>": {"format": "png", "data_base64": "iVBORw0K..."}},
+)
+```
+
+`format` is `png`, `jpg` or `jpeg`; `data_base64` is the bare base64 payload
+(no `data:` prefix, 5,592,408 characters at most), also available as
+`sference_sdk.DecisionAsset`.
+
+### Streams (grouping responses)
+
+`create_stream` opens a stream; pass its id in `metadata={"stream_id": ...}` on
+`create_response` to group jobs under it. `list_streams` is paginated:
+
+```python
+page = client.list_streams(limit=100)  # GET /v1/streams
+page.items
+page.next_cursor  # None on the last page; pass back as cursor= for the next one
+page = client.list_streams(limit=100, cursor=page.next_cursor)
+```
+
 ### OpenAI Python SDK (`openai` package)
 
 If you already use the official OpenAI client, point it at sference’s **`/v1`** endpoint and the same API key (with `responses:read` and `responses:write`).

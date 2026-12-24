@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 BatchStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
 
@@ -181,6 +181,7 @@ class StreamEventList(ApiModel):
 
 class StreamList(ApiModel):
     items: list[Stream]
+    next_cursor: str | None = None
 
 
 # Response (OpenAI-compatible) models
@@ -422,6 +423,20 @@ class DecisionImage(BaseModel):
     base64: str
 
 
+class DecisionAsset(BaseModel):
+    """One image in a System One ``assets`` map, keyed by a reference in the text.
+
+    Same limits as ``DecisionImage`` (PNG/JPEG only), and the same data is sent:
+    ``data_base64`` is the bare base64 payload, without the ``data:`` URL prefix.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["image"] = "image"
+    format: Literal["png", "jpg", "jpeg"]
+    data_base64: str = Field(min_length=1, max_length=5_592_408)
+
+
 class CreateDecisionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -429,6 +444,13 @@ class CreateDecisionPayload(BaseModel):
     state: Any
     questions: dict[str, DecisionQuestion]
     images: list[str | DecisionImage] = Field(default_factory=list, max_length=4)
+    assets: dict[str, DecisionAsset] | None = Field(default=None, max_length=4)
+
+    @model_validator(mode="after")
+    def _images_or_assets(self) -> CreateDecisionPayload:
+        if self.images and self.assets:
+            raise ValueError("Send images in assets or in images, not both")
+        return self
 
 
 class ChoiceAnswer(ApiModel):
