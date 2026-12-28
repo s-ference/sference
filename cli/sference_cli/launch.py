@@ -557,13 +557,48 @@ def _opencode_data_dir() -> Path:
     return base / "opencode"
 
 
+def _strip_jsonc(text: str) -> str:
+    """Strip JSONC line/block comments and trailing commas outside string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+            out.append(text[start:i])
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i = min(i + 2, n)
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
 def _opencode_plugin_sources() -> list[str]:
     """Plugin package specifiers declared in OpenCode's global config."""
     sources: list[str] = []
     for name in ("opencode.json", "opencode.jsonc"):
         path = _opencode_config_dir() / name
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            raw = path.read_text(encoding="utf-8")
+            data = json.loads(_strip_jsonc(raw) if name.endswith(".jsonc") else raw)
         except (OSError, ValueError):
             continue
         entries = data.get("plugins") if isinstance(data, dict) else None
@@ -629,33 +664,38 @@ def ensure_opencode_plugin(opencode_bin: str) -> str:
     raise typer.Exit(code=1)
 
 
+def _read_opencode_config() -> tuple[Path, dict]:
+    """Load ``opencode.json`` if it exists, refusing to touch an unparseable file."""
+    path = _opencode_config_path()
+    if not path.exists():
+        return path, {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        typer.echo(
+            f"Could not parse existing opencode config at {path} as JSON.\n"
+            "Refusing to overwrite your opencode config. Fix or remove the "
+            "file and re-run.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if not isinstance(data, dict):
+        typer.echo(
+            f"Existing opencode config at {path} is not a JSON object.\n"
+            "Refusing to overwrite your opencode config.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    return path, data
+
+
 def _sync_opencode_config(*, model: str) -> tuple[Path, bool]:
     """Set the default Sference model and retire any legacy v1 static provider block.
 
     Preserves all other user config (plugins, other providers, keybinds, theme).
     Refuses to overwrite an unparseable config file.
     """
-    path = _opencode_config_path()
-    if path.exists():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            typer.echo(
-                f"Could not parse existing opencode config at {path} as JSON.\n"
-                "Refusing to overwrite your opencode config. Fix or remove the "
-                "file and re-run.",
-                err=True,
-            )
-            raise typer.Exit(code=1)
-        if not isinstance(data, dict):
-            typer.echo(
-                f"Existing opencode config at {path} is not a JSON object.\n"
-                "Refusing to overwrite your opencode config.",
-                err=True,
-            )
-            raise typer.Exit(code=1)
-    else:
-        data = {}
+    path, data = _read_opencode_config()
 
     removed_legacy = False
     legacy_providers = data.get("provider")
@@ -738,6 +778,10 @@ def launch_opencode(
         typer.echo(f"command: {' '.join(cmd)}")
         return
 
+    # Validate existing opencode.json before installing anything so a broken
+    # config is refused cleanly instead of being mutated or misreported as an
+    # install failure.
+    _read_opencode_config()
     status = ensure_opencode_plugin(opencode_bin)
     if status == "installed":
         typer.echo(

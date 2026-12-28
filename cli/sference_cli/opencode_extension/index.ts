@@ -105,6 +105,7 @@ export default Plugin.define({
 		let fetchedThisProcess = false;
 		let lastFetchFailedAt: number | undefined;
 		let inFlightRefresh: Promise<SferenceCatalogModel[]> | undefined;
+		let latestRefreshSeq = 0;
 		let warnedUnauthorized = false;
 
 		async function fetchAndStoreCatalog(force: boolean): Promise<SferenceCatalogModel[]> {
@@ -118,6 +119,7 @@ export default Plugin.define({
 				return currentEntries;
 			}
 
+			const seq = ++latestRefreshSeq;
 			const token = await resolveToken(ctx);
 			try {
 				let response: Response;
@@ -136,6 +138,8 @@ export default Plugin.define({
 					throw new Error(`sference: GET /v1/models failed: ${response.status} ${response.statusText}`);
 				}
 				const entries = usableEntries((await response.json()) as { data?: unknown });
+				// A newer refresh (e.g. /sference-refresh or credential change) superseded this one.
+				if (seq !== latestRefreshSeq) return currentEntries;
 				const checkedAt = Date.now();
 				currentEntries = entries.length > 0 ? entries : currentEntries;
 				lastCheckedAt = checkedAt;
@@ -149,7 +153,7 @@ export default Plugin.define({
 				}
 				return currentEntries;
 			} catch (error) {
-				if (!shutdown.signal.aborted) lastFetchFailedAt = Date.now();
+				if (!shutdown.signal.aborted && seq === latestRefreshSeq) lastFetchFailedAt = Date.now();
 				throw error;
 			}
 		}

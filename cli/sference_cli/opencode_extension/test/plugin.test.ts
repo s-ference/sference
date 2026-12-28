@@ -281,4 +281,38 @@ describe("@sference/opencode plugin", () => {
 			await cleanup?.();
 		}
 	});
+
+	it("does not let a slow startup refresh overwrite a newer forced refresh", async () => {
+		let releaseSlow!: (res: Response) => void;
+		let call = 0;
+		globalThis.fetch = (() => {
+			call += 1;
+			if (call === 1) {
+				return new Promise<Response>((resolve) => {
+					releaseSlow = resolve;
+				});
+			}
+			return Promise.resolve(
+				new Response(JSON.stringify({ data: [{ id: "new/Fresh", modality: "text_generation" }] }), { status: 200 }),
+			);
+		}) as typeof fetch;
+
+		const harness = createHarness();
+		const cleanup = await plugin.setup(harness.ctx);
+		try {
+			// Forced refresh resolves immediately with "fresh".
+			await harness.commands.get("sference-refresh")!.execute({ sessionID: "sess_race" });
+			assert.equal(harness.getProvider()!.models[0]?.id, "fresh");
+
+			// Now the slow startup fetch finishes with stale data — it must not overwrite "fresh".
+			releaseSlow(
+				new Response(JSON.stringify({ data: [{ id: "old/Stale", modality: "text_generation" }] }), { status: 200 }),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			assert.equal(harness.getProvider()!.models[0]?.id, "fresh");
+			assert.equal(harness.getReloadCount(), 1);
+		} finally {
+			await cleanup?.();
+		}
+	});
 });

@@ -2037,8 +2037,10 @@ def test_opencode_is_quiet_when_plugin_is_already_declared(
     monkeypatch, opencode_home: Path
 ):
     opencode_home.mkdir(parents=True)
-    (opencode_home / "opencode.json").write_text(
-        json.dumps({"plugins": [_OPENCODE_SPEC]})
+    # JSONC with comments and trailing commas must still recognize the plugin.
+    (opencode_home / "opencode.jsonc").write_text(
+        '// Global OpenCode config\n{\n  "plugins": [\n    /* sference */ "@sference/opencode",\n  ],\n}\n',
+        encoding="utf-8",
     )
     result, execs, oc_calls = _launch_opencode(monkeypatch, opencode_home)
     assert result.exit_code == 0, result.output
@@ -2120,12 +2122,10 @@ def test_opencode_refuses_unparseable_existing_config(monkeypatch, opencode_home
     opencode_home.mkdir(parents=True)
     config_path = opencode_home / "opencode.json"
     config_path.write_text("{not valid json", encoding="utf-8")
-    monkeypatch.setattr(
-        "sference_cli.launch.ensure_opencode_plugin", lambda _bin: "current"
-    )
-    result, execs, _ = _launch_opencode(monkeypatch, opencode_home)
+    result, execs, oc_calls = _launch_opencode(monkeypatch, opencode_home)
     assert result.exit_code == 1
     assert not execs
+    assert oc_calls == []
     out = (result.stdout or "") + (result.stderr or "")
     assert "Could not parse existing opencode config" in out
     assert config_path.read_text() == "{not valid json"
