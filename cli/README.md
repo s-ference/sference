@@ -2,7 +2,7 @@
 
 Command-line interface for the sference API (`sference`): batches, streams, responses, decisions, and launchers that point coding agents (Claude Code, Codex, opencode, Pi, Cursor) at sference. It uses the Python SDK (`sference-sdk`) and is published on PyPI as `sference-cli`.
 
-**Default model:** `deepseek-ai/DeepSeek-V4.1-Flash-1017` (DeepSeek V4.1 Flash). Commands that take `--model` fall back to `SFERENCE_MODEL`, then to this default, except for [Pi](#sference-launch-pi), which defaults to `deepseek-v4.1-flash-1214`. Run `sference models` for the live catalog.
+**Default model:** `deepseek-ai/DeepSeek-V4.1-Flash-1017` (DeepSeek V4.1 Flash). Commands that take `--model` fall back to `SFERENCE_MODEL`, then to this default, except for [Pi](#sference-launch-pi) and [OpenCode](#sference-launch-opencode), which default to `deepseek-v4.1-flash-1214`. Run `sference models` for the live catalog.
 
 ## Installation
 
@@ -53,7 +53,7 @@ The CLI tells you when a newer release exists: at most once a day it asks PyPI f
 2. **Non-interactive / CI:** `sference auth login --api-key 'sk_...'` saves an API key from **Console → API keys** without opening a browser.
 3. **Environment variable:** `SFERENCE_API_KEY` is used when this device is **not** signed in with the device flow. A device login wins over the variable (the CLI says so once); if the device grant is revoked, the CLI falls back to `SFERENCE_API_KEY`.
 
-Credentials are stored in `~/.sference/credentials.json` (owner-only permissions). A device login stores a 24 h access token and a rotating refresh token that stays valid while you use it (it expires after 30 days unused, and after 90 days at most); the CLI refreshes the access token automatically when you run a command, and `sference launch claude` refreshes it at launch so a session starts on a fresh 24 h token. Launched tools (Claude Code, Codex, opencode) run on the token issued at launch; Pi signs in on its own (see below). Signed-in devices are listed, and can be revoked, under **Profile → Signed-in devices** in the console.
+Credentials are stored in `~/.sference/credentials.json` (owner-only permissions). A device login stores a 24 h access token and a rotating refresh token that stays valid while you use it (it expires after 30 days unused, and after 90 days at most); the CLI refreshes the access token automatically when you run a command, and `sference launch claude` refreshes it at launch so a session starts on a fresh 24 h token. Launched tools (Claude Code, Codex) run on the token issued at launch; Pi and OpenCode sign in on their own (see below). Signed-in devices are listed, and can be revoked, under **Profile → Signed-in devices** in the console.
 
 For local development, `--base-url` (or `SFERENCE_BASE_URL`) points the device flow at another API and `--console-url` (or `SFERENCE_CONSOLE_URL`) overrides the approval page the browser opens.
 
@@ -112,7 +112,7 @@ sference responses tail --stream-id <stream_id>
 | `SFERENCE_API_KEY` | API key (or access token); used when the device is not signed in via `sference auth login` |
 | `SFERENCE_BASE_URL` | API base URL for every command (default `https://api.sference.com`; same as `--base-url`) |
 | `SFERENCE_CONSOLE_URL` | Console URL the device-flow approval page opens on (default: server-provided) |
-| `SFERENCE_MODEL` | Default API model ID for commands and launchers except Pi. |
+| `SFERENCE_MODEL` | Default API model ID for commands and launchers except Pi and OpenCode. |
 | `SFERENCE_STREAM_CACHE` | Optional path to the stream resumable-cache file (default `~/.sference/stream_cache.json`) |
 | `SFERENCE_STREAM_CHECKPOINTS` | Optional path for **`responses tail`** event checkpoints (default `~/.sference/stream_checkpoints.json`) |
 | `SFERENCE_NO_UPDATE_CHECK` | Set to `1` to turn off the [update notice](#upgrading) |
@@ -174,6 +174,28 @@ What the extension does:
 - **Upgrading.** Whenever this launcher's extension is the active one, it removes the static `sference` provider (model list and plaintext `apiKey`) that earlier launchers wrote to `models.json`. The launcher leaves your `modelOverrides` untouched. **Rename catalog keys to exact Pi IDs** in `providers.sference.modelOverrides` (for example, `zai-org/GLM-5.3` to `glm-5.3`). Pi ignores unmatched keys. Flex and Priority variants need their own keys.
 
 The extension's tests run with `npm install && npm test` in `cli/sference_cli/pi_extension` (Node 22.19 or later; the factory suites mock pi-ai with `mock.module`, which needs the devDependencies to resolve, and the `--experimental-test-module-mocks` flag the script passes). The devDependencies also pin the pi packages the extension typechecks against (`npm run typecheck`), so a newer pi is adopted deliberately.
+
+#### `sference launch opencode`
+
+| Command | Description |
+|---------|-------------|
+| `sference launch opencode` | Install the Sference OpenCode plugin if missing, then launch OpenCode on Sference |
+| `sference launch opencode --dry-run` | Print the plan and command without installing anything or launching OpenCode |
+| `sference launch opencode --model glm-5.3` | Choose an OpenCode model |
+| `sference launch opencode --model glm-5.3-flex` | Start on the Flex speed variant |
+| `sference launch opencode -- /path/to/project` | Forward OpenCode args after `sference launch opencode` |
+
+Requires [OpenCode](https://opencode.ai/docs) (v2+) on `PATH`. The plugin ships as the npm package [`@sference/opencode`](https://www.npmjs.com/package/@sference/opencode), published in lockstep with this CLI (same version number). The launcher installs the package unpinned — `opencode plugin add @sference/opencode` — so `opencode plugin update` can update the plugin independently of the CLI, sets `"model": "sference/<id>"` in `~/.config/opencode/opencode.json`, and retires any legacy static `provider.sference` block written by earlier launchers.
+
+OpenCode ignores `SFERENCE_MODEL` and defaults to `deepseek-v4.1-flash-1214`. Pass an exact OpenCode picker ID with `--model` (including `-flex`, `-priority`, or a `#variant` effort suffix such as `deepseek-v4.1-flash-1214#high`).
+
+What the plugin does:
+
+- **Live catalog.** Chat and decision models come from `GET /v1/models`. Retired and `alias_of` entries are skipped. The catalog persists in OpenCode plugin storage for instant, offline-safe startup, refreshes in the background once per process (and on credential updates), and `/sference-refresh` fetches it on demand.
+- **Sign-in.** `opencode auth login sference` (or `/connect` in the TUI) runs the same RFC 8628 device flow as `sference auth login` with automatic rotating-token refresh in OpenCode's own credential store, alongside API key entry and `SFERENCE_API_KEY`. Until OpenCode has its own stored credential, the launcher passes an `sk_` API key configured for this CLI as `SFERENCE_API_KEY`; it never passes the CLI's own SSO sign-in.
+- **Chat & decisions.** Chat uses OpenCode's `/v1/responses` adapter (`@opencode/ai/providers/openai-compatible/responses`) with `prompt_cache_key`, thinking-effort variants (`none` omitted for GLM-5.3 models that always reason), `max_output_tokens` left to the server, tier-aware `max_queue_wait_s` (300 s default/priority, unbounded on Flex with HTTP timeouts disabled), and `Retry-After` handling on 429/503 retries. Decision models use OpenCode's System One adapter (`@opencode/ai/providers/openai-compatible/decisions`, `/v1/systemone` with root `images`).
+
+The plugin's tests run with `npm install && npm test && npm run typecheck` in `cli/sference_cli/opencode_extension` (Node 22.19+). See [the OpenCode plugin README](sference_cli/opencode_extension/README.md).
 
 #### `sference launch codex`
 

@@ -1923,7 +1923,7 @@ def test_pi_missing_binary_exits(monkeypatch):
 def _opencode_entry(
     model_id: str, *, thinking: bool = True, alias_of: str | None = None
 ) -> dict:
-    """A ``GET /v1/models`` item as the API serves it (the fields the launcher reads)."""
+    """A ``GET /v1/models`` item as the API serves it."""
     return {
         "id": model_id,
         "modality": "text_generation",
@@ -1932,244 +1932,248 @@ def _opencode_entry(
     }
 
 
-# GLM-5.2 is an alias served by GLM-5.3 weights (always reasons); DeepSeek can turn
-# thinking off; clef is not a thinking model.
-_FAKE_OPENCODE_ENTRIES = [
-    _opencode_entry("zai-org/GLM-5.2", alias_of="zai-org/GLM-5.3"),
-    _opencode_entry("deepseek-ai/DeepSeek-V4.1-Flash-1017"),
-    _opencode_entry("Cloudflare/clef", thinking=False),
-]
-_FAKE_OPENCODE_MODELS = {e["id"] for e in _FAKE_OPENCODE_ENTRIES}
+_OPENCODE_SPEC = launch_mod.OPENCODE_PACKAGE
+_OPENCODE_OLD_SPEC = f"{launch_mod.OPENCODE_PACKAGE}@0.12.0"
 
 
-def test_opencode_dry_run_prints_config(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
+@pytest.fixture
+def opencode_home(monkeypatch, tmp_path: Path) -> Path:
+    cfg = tmp_path / "config"
+    data = tmp_path / "data"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(cfg))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    monkeypatch.delenv("SFERENCE_API_KEY", raising=False)
+    monkeypatch.setattr(cli_main, "CREDENTIALS_PATH", tmp_path / "no_credentials.json")
+    return cfg / "opencode"
+
+
+def _launch_opencode(
+    monkeypatch,
+    opencode_home: Path,
+    *args: str,
+    npm_fails: bool = False,
+    stale_pin_left_behind: bool = False,
+):
+    """Run ``sference launch opencode`` with a fake opencode binary and captured exec."""
     monkeypatch.setattr(
         "sference_cli.launch.find_opencode_executable",
         lambda: "/usr/local/bin/opencode",
     )
+    execs: list[tuple[list[str], dict[str, str]]] = []
+    oc_calls: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        oc_calls.append(list(cmd))
+        if npm_fails:
+            return subprocess.CompletedProcess(cmd, 1, "", "npm ERR! ENOTFOUND")
+        config = opencode_home / "opencode.json"
+        data = json.loads(config.read_text()) if config.exists() else {}
+        plugins = list(data.get("plugins") or [])
+        if cmd[1:3] == ["plugin", "add"]:
+            spec = cmd[3]
+            if not stale_pin_left_behind:
+                plugins = [
+                    p
+                    for p in plugins
+                    if not (isinstance(p, str) and p.startswith(f"{_OPENCODE_SPEC}@"))
+                ]
+            plugins.append(spec)
+        elif cmd[1:3] == ["plugin", "remove"]:
+            plugins = [p for p in plugins if p != cmd[3]]
+        data["plugins"] = plugins
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps(data), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "Installed", "")
+
+    monkeypatch.setattr(launch_mod.subprocess, "run", fake_run)
     monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: tmp_path / "opencode.json"
+        launch_mod, "_exec", lambda binary, cmd, env: execs.append((cmd, env))
     )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_OPENCODE_ENTRIES,
-    )
-    result = runner.invoke(
-        cli_main.app,
-        ["launch", "opencode", "--dry-run", "--model", "deepseek-ai/DeepSeek-V4-Flash"],
-    )
-    assert result.exit_code == 0
-    assert "Wrote provider 'sference' to" in result.stdout
-    assert "baseURL: https://api.sference.com/v1" in result.stdout
-    assert "model: deepseek-ai/DeepSeek-V4-Flash" in result.stdout
-    assert "apiKey: {env:SFERENCE_API_KEY}" in result.stdout
-    assert (
-        "command: /usr/local/bin/opencode --model sference/deepseek-ai/DeepSeek-V4-Flash"
-        in result.stdout
-    )
+    return runner.invoke(cli_main.app, ["launch", "opencode", *args]), execs, oc_calls
 
 
-def test_opencode_writes_config(monkeypatch, tmp_path: Path):
+def test_opencode_installs_plugin_sets_default_model_and_execs(
+    monkeypatch, opencode_home: Path
+):
     _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
+    result, execs, oc_calls = _launch_opencode(
+        monkeypatch, opencode_home, "--", "/path/to/project"
     )
-    config_path = tmp_path / "opencode.json"
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: config_path
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_OPENCODE_ENTRIES,
-    )
-    runner.invoke(cli_main.app, ["launch", "opencode", "--dry-run"])
-    assert config_path.exists()
-    data = json.loads(config_path.read_text())
-    provider = data["provider"]["sference"]
-    assert provider["npm"] == "@ai-sdk/openai-compatible"
-    assert provider["name"] == "Sference"
-    assert provider["options"]["baseURL"] == "https://api.sference.com/v1"
-    assert provider["options"]["apiKey"] == "{env:SFERENCE_API_KEY}"
-    assert data["model"] == f"sference/{launch_mod.DEFAULT_MODEL}"
-    assert (
-        provider["models"][launch_mod.DEFAULT_MODEL]["name"] == launch_mod.DEFAULT_MODEL
-    )
-    # all fetched models appear in the picker
-    for m in _FAKE_OPENCODE_MODELS:
-        assert m in provider["models"]
-
-
-def test_opencode_writes_thinking_variants(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
-    )
-    config_path = tmp_path / "opencode.json"
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: config_path
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_OPENCODE_ENTRIES,
-    )
-    runner.invoke(cli_main.app, ["launch", "opencode", "--dry-run"])
-    data = json.loads(config_path.read_text())
-    models = data["provider"]["sference"]["models"]
-    # opencode merges a variant's keys straight into the model options; the
-    # openai-compatible provider only forwards a TOP-LEVEL reasoningEffort. A nested
-    # {"options": {...}} variant (0.3.1) was read by nothing and sent the default.
-    for model_id in ("zai-org/GLM-5.2", "deepseek-ai/DeepSeek-V4.1-Flash-1017"):
-        for level, variant in models[model_id]["variants"].items():
-            assert variant == {"reasoningEffort": level}
-    # DeepSeek can turn thinking off, so it offers every level including none.
-    assert set(models["deepseek-ai/DeepSeek-V4.1-Flash-1017"]["variants"]) == {
-        "none",
-        "medium",
-        "high",
-        "xhigh",
-    }
-    # GLM-5.2 is served by GLM-5.3 weights, which cannot turn thinking off: the API
-    # 400s reasoning_effort=none, so no none variant.
-    assert set(models["zai-org/GLM-5.2"]["variants"]) == {"medium", "high", "xhigh"}
-    # A non-thinking model gets no variants at all.
-    assert "variants" not in models["Cloudflare/clef"]
-
-
-def test_opencode_variants_without_model_list_omit_none(monkeypatch, tmp_path: Path):
-    """Fetch failed (offline): the launcher cannot tell whether a model can turn
-    thinking off, so it offers the levels every thinking model accepts, never none."""
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
-    )
-    config_path = tmp_path / "opencode.json"
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: config_path
-    )
-
-    def offline(*_a):
-        raise OSError("offline")
-
-    monkeypatch.setattr("sference_cli.launch.fetch_sference_model_entries", offline)
-    result = runner.invoke(cli_main.app, ["launch", "opencode", "--dry-run"])
     assert result.exit_code == 0, result.output
-    models = json.loads(config_path.read_text())["provider"]["sference"]["models"]
-    assert set(models) == {launch_mod.DEFAULT_MODEL}  # just the default model
-    assert models[launch_mod.DEFAULT_MODEL]["variants"] == {
-        level: {"reasoningEffort": level} for level in ("medium", "high", "xhigh")
-    }
+    assert oc_calls == [["/usr/local/bin/opencode", "plugin", "add", _OPENCODE_SPEC]]
+    data = json.loads((opencode_home / "opencode.json").read_text())
+    assert data["plugins"] == [_OPENCODE_SPEC]
+    assert data["model"] == f"sference/{launch_mod.OPENCODE_DEFAULT_MODEL}"
+    assert "opencode plugin installed from npm (@sference/opencode)" in result.output
+    cmd, env = execs[0]
+    assert cmd == ["/usr/local/bin/opencode", "/path/to/project"]
+    assert env["SFERENCE_API_KEY"] == "sk_fake_for_tests"
+    assert env["SFERENCE_BASE_URL"] == "https://api.sference.com/v1"
 
 
-def test_opencode_merges_existing_config(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
+@pytest.mark.parametrize(
+    ("env_model", "args", "expected"),
+    [
+        ("zai-org/GLM-5.3", [], "sference/deepseek-v4.1-flash-1214"),
+        (
+            "zai-org/GLM-5.3",
+            ["--model", "glm-5.3-flex"],
+            "sference/glm-5.3-flex",
+        ),
+    ],
+)
+def test_opencode_ignores_sference_model_and_accepts_explicit_picker_ids(
+    monkeypatch, opencode_home: Path, env_model, args, expected
+):
+    monkeypatch.setenv("SFERENCE_MODEL", env_model)
+    result, execs, _ = _launch_opencode(monkeypatch, opencode_home, *args)
+    assert result.exit_code == 0, result.output
+    assert execs
+    data = json.loads((opencode_home / "opencode.json").read_text())
+    assert data["model"] == expected
+
+
+def test_opencode_is_quiet_when_plugin_is_already_declared(
+    monkeypatch, opencode_home: Path
+):
+    opencode_home.mkdir(parents=True)
+    # JSONC with comments and trailing commas must still recognize the plugin.
+    (opencode_home / "opencode.jsonc").write_text(
+        '// Global OpenCode config\n{\n  "plugins": [\n    /* sference */ "@sference/opencode",\n  ],\n}\n',
+        encoding="utf-8",
     )
-    config_path = tmp_path / "opencode.json"
-    # Pre-existing user config: another provider + a default model + keybinds.
+    result, execs, oc_calls = _launch_opencode(monkeypatch, opencode_home)
+    assert result.exit_code == 0, result.output
+    assert oc_calls == []
+    assert "opencode plugin installed" not in result.output
+    assert execs
+
+
+def test_opencode_replaces_versioned_declaration_and_keeps_on_network_failure(
+    monkeypatch, opencode_home: Path
+):
+    opencode_home.mkdir(parents=True)
+    (opencode_home / "opencode.json").write_text(
+        json.dumps({"plugins": [_OPENCODE_OLD_SPEC]})
+    )
+    # When npm fails, the existing versioned plugin keeps serving opencode.
+    kept, execs, _ = _launch_opencode(monkeypatch, opencode_home, npm_fails=True)
+    assert kept.exit_code == 0, kept.output
+    assert f"keeping {_OPENCODE_OLD_SPEC}" in kept.output
+    assert execs
+
+    # When npm succeeds, even if add leaves the old pin behind, it is removed.
+    upgraded, _, oc_calls = _launch_opencode(
+        monkeypatch, opencode_home, stale_pin_left_behind=True
+    )
+    assert upgraded.exit_code == 0, upgraded.output
+    assert oc_calls == [
+        ["/usr/local/bin/opencode", "plugin", "add", _OPENCODE_SPEC],
+        ["/usr/local/bin/opencode", "plugin", "remove", _OPENCODE_OLD_SPEC],
+    ]
+    assert json.loads((opencode_home / "opencode.json").read_text())["plugins"] == [
+        _OPENCODE_SPEC
+    ]
+
+
+def test_opencode_exits_when_no_plugin_can_be_installed(
+    monkeypatch, opencode_home: Path
+):
+    _with_fake_credential(monkeypatch)
+    result, execs, _ = _launch_opencode(monkeypatch, opencode_home, npm_fails=True)
+    assert result.exit_code == 1
+    assert not execs
+    out = (result.stdout or "") + (result.stderr or "")
+    assert "could not install the opencode plugin" in out
+    assert "check the network and retry" in out
+
+
+def test_opencode_removes_legacy_static_provider_and_preserves_user_config(
+    monkeypatch, opencode_home: Path
+):
+    opencode_home.mkdir(parents=True)
+    config_path = opencode_home / "opencode.json"
     config_path.write_text(
         json.dumps(
             {
-                "model": "anthropic/claude-sonnet-4-5",
+                "plugins": [_OPENCODE_SPEC],
                 "keybinds": {"ctrl_k": "open"},
-                "provider": {"openai": {"options": {"apiKey": "sk_user_openai"}}},
+                "provider": {
+                    "sference": {"npm": "@ai-sdk/openai-compatible", "models": {}},
+                    "openai": {"options": {"apiKey": "sk_user_openai"}},
+                },
             }
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: config_path
+    result, execs, _ = _launch_opencode(
+        monkeypatch, opencode_home, "--model", "glm-5.3"
     )
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_OPENCODE_ENTRIES,
-    )
-    result = runner.invoke(
-        cli_main.app,
-        [
-            "launch",
-            "opencode",
-            "--dry-run",
-            "--model",
-            "deepseek-ai/DeepSeek-V4-Flash-0731",
-        ],
-    )
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
+    assert execs
+    assert "removed the legacy static sference provider" in result.output
     data = json.loads(config_path.read_text())
-    # User config preserved...
     assert data["keybinds"] == {"ctrl_k": "open"}
-    assert data["provider"]["openai"]["options"]["apiKey"] == "sk_user_openai"
-    # ...default model overwritten to Sference...
-    assert data["model"] == "sference/deepseek-ai/DeepSeek-V4-Flash-0731"
-    # ...and sference merged in with all fetched models.
-    sference = data["provider"]["sference"]
-    assert sference["options"]["baseURL"] == "https://api.sference.com/v1"
-    assert (
-        sference["models"]["deepseek-ai/DeepSeek-V4-Flash-0731"]["name"]
-        == "deepseek-ai/DeepSeek-V4-Flash-0731"
-    )
-    for m in _FAKE_OPENCODE_MODELS:
-        assert m in sference["models"]
+    assert data["provider"] == {"openai": {"options": {"apiKey": "sk_user_openai"}}}
+    assert data["model"] == "sference/glm-5.3"
 
 
-def test_opencode_refuses_unparseable_existing_config(monkeypatch, tmp_path: Path):
-    _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
-    )
-    config_path = tmp_path / "opencode.json"
+def test_opencode_refuses_unparseable_existing_config(monkeypatch, opencode_home: Path):
+    opencode_home.mkdir(parents=True)
+    config_path = opencode_home / "opencode.json"
     config_path.write_text("{not valid json", encoding="utf-8")
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: config_path
-    )
-    result = runner.invoke(cli_main.app, ["launch", "opencode", "--dry-run"])
+    result, execs, oc_calls = _launch_opencode(monkeypatch, opencode_home)
     assert result.exit_code == 1
+    assert not execs
+    assert oc_calls == []
     out = (result.stdout or "") + (result.stderr or "")
     assert "Could not parse existing opencode config" in out
-    # File left untouched.
     assert config_path.read_text() == "{not valid json"
 
 
-def test_opencode_forwards_extra_args(monkeypatch, tmp_path: Path):
+def test_opencode_prefers_stored_credential_and_never_borrows_cli_sso_jwt(
+    monkeypatch, opencode_home: Path, tmp_path: Path
+):
+    # Never lend the CLI's 24 h SSO JWT to opencode.
+    monkeypatch.setattr(cli_main, "_read_token", lambda: "eyJ.device.jwt")
+    result, execs, _ = _launch_opencode(monkeypatch, opencode_home)
+    assert result.exit_code == 0, result.output
+    _, env = execs[0]
+    assert "SFERENCE_API_KEY" not in env
+    assert "opencode auth login sference" in result.output
+
+    # When opencode has its own stored credential in opencode.db, SFERENCE_API_KEY is not injected.
+    import sqlite3
+
+    db_dir = tmp_path / "data" / "opencode"
+    db_dir.mkdir(parents=True)
+    with sqlite3.connect(db_dir / "opencode.db") as conn:
+        conn.execute(
+            "CREATE TABLE credential (id TEXT PRIMARY KEY, integration_id TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO credential (id, integration_id) VALUES ('c1', 'sference')"
+        )
     _with_fake_credential(monkeypatch)
-    monkeypatch.setattr(
-        "sference_cli.launch.find_opencode_executable",
-        lambda: "/usr/local/bin/opencode",
-    )
-    monkeypatch.setattr(
-        "sference_cli.launch._opencode_config_path", lambda: tmp_path / "opencode.json"
-    )
-    captured: dict = {}
+    result2, execs2, _ = _launch_opencode(monkeypatch, opencode_home)
+    assert result2.exit_code == 0, result2.output
+    _, env2 = execs2[0]
+    assert "SFERENCE_API_KEY" not in env2
 
-    def fake_execvpe(path: str, args: list[str], env: dict[str, str]) -> None:
-        captured["path"] = path
-        captured["args"] = args
-        captured["env"] = env
-        raise SystemExit(0)
 
-    monkeypatch.setattr("sference_cli.launch.os.execvpe", fake_execvpe)
-    monkeypatch.setattr(
-        "sference_cli.launch.fetch_sference_model_entries",
-        lambda *a: _FAKE_OPENCODE_ENTRIES,
-    )
-    result = runner.invoke(
-        cli_main.app, ["launch", "opencode", "--", "/path/to/project"]
+def test_opencode_dry_run_changes_nothing(monkeypatch, opencode_home: Path):
+    _with_fake_credential(monkeypatch)
+    result, execs, oc_calls = _launch_opencode(
+        monkeypatch, opencode_home, "--dry-run", "--model", "glm-5.3-flex"
     )
     assert result.exit_code == 0
-    assert captured["path"] == "/usr/local/bin/opencode"
-    assert captured["args"] == [
-        "/usr/local/bin/opencode",
-        "--model",
-        f"sference/{launch_mod.DEFAULT_MODEL}",
-        "/path/to/project",
-    ]
-    assert captured["env"]["SFERENCE_API_KEY"] == "sk_fake_for_tests"
+    assert not execs
+    assert oc_calls == []
+    assert not opencode_home.exists()
+    assert f"package: {_OPENCODE_SPEC}" in result.output
+    assert "model: sference/glm-5.3-flex" in result.output
+    assert "SFERENCE_API_KEY=<redacted>" in result.output
+    assert "sk_fake_for_tests" not in result.output
 
 
 def test_opencode_missing_binary_exits(monkeypatch):
@@ -2179,15 +2183,6 @@ def test_opencode_missing_binary_exits(monkeypatch):
     assert result.exit_code == 1
     out = (result.stdout or "") + (result.stderr or "")
     assert "not found on PATH" in out
-
-
-def test_opencode_requires_credential(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr(cli_main, "CREDENTIALS_PATH", tmp_path / "no_credentials.json")
-    monkeypatch.delenv("SFERENCE_API_KEY", raising=False)
-    result = runner.invoke(cli_main.app, ["launch", "opencode", "--dry-run"])
-    assert result.exit_code == 1
-    out = (result.stdout or "") + (result.stderr or "")
-    assert "No API credential" in out
 
 
 def _codex_overrides(args: list[str]) -> dict[str, str]:

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -36,18 +37,6 @@ from .settings import (
 # Tag on API keys the cursor launcher provisions, so users can find them in
 # Console → API Keys (and we can reconcile them later).
 CURSOR_API_KEY_TAG = "sference-cli-cursor"
-
-# Thinking-effort variants stamped on Sference model entries in the opencode config.
-# The levels are a subset of OpenAI's ReasoningEffort enum that the platform accepts
-# (``reasoning_effort`` on chat completions); ``none`` disables thinking, the rest
-# enable it and each model's chat template decides what the level means.
-#
-# opencode merges a variant's keys straight into the model options, and the AI SDK
-# openai-compatible provider forwards a top-level ``reasoningEffort`` option as
-# ``reasoning_effort`` in the request body. So a variant is the flat
-# ``{"reasoningEffort": level}`` — nesting it under ``"options"`` (as 0.3.1 did) leaves
-# ``reasoningEffort`` unread and every variant sends the catalog default.
-OPENCODE_THINKING_VARIANTS = ("none", "medium", "high", "xhigh")
 
 
 def _launcher_credential() -> str:
@@ -538,135 +527,214 @@ def launch_pi(
     _exec(pi_bin, cmd, env)
 
 
+# The OpenCode plugin ships as the npm package `@sference/opencode`, published
+# in lockstep with this CLI (same version number, released by the same
+# `cli-v<version>` tag). The launcher installs it unpinned via `opencode plugin
+# add @sference/opencode`, so `opencode plugin update` can move it forward
+# independently of this CLI.
+OPENCODE_PACKAGE = "@sference/opencode"
+OPENCODE_DEFAULT_MODEL = "deepseek-v4.1-flash-1214"
+OPENCODE_INSTALL_TIMEOUT_S = 300
+
+
 def find_opencode_executable() -> str | None:
     return shutil.which("opencode")
 
 
+def _opencode_config_dir() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
+    return base / "opencode"
+
+
 def _opencode_config_path() -> Path:
-    return Path.home() / ".config" / "opencode" / "opencode.json"
+    return _opencode_config_dir() / "opencode.json"
 
 
-def _thinks_always(entry: dict) -> bool:
-    """Whether *entry* is served by a checkpoint that cannot turn thinking off.
+def _opencode_data_dir() -> Path:
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+    return base / "opencode"
 
-    The GLM-5.3 family's chat template always opens a reasoning channel, so the API
-    rejects ``reasoning_effort: "none"`` for it with a 400. ``/v1/models`` carries no
-    field for that today, so mirror the API's own rule: the public id, then the id an
-    alias dispatches to (``zai-org/GLM-5.2`` is an alias served by GLM-5.3 weights).
+
+def _strip_jsonc(text: str) -> str:
+    """Strip JSONC line/block comments and trailing commas outside string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            start = i
+            i += 1
+            while i < n:
+                if text[i] == "\\" and i + 1 < n:
+                    i += 2
+                elif text[i] == '"':
+                    i += 1
+                    break
+                else:
+                    i += 1
+            out.append(text[start:i])
+        elif ch == "/" and i + 1 < n and text[i + 1] == "/":
+            i += 2
+            while i < n and text[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i = min(i + 2, n)
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def _opencode_plugin_sources() -> list[str]:
+    """Plugin package specifiers declared in OpenCode's global config."""
+    sources: list[str] = []
+    for name in ("opencode.json", "opencode.jsonc"):
+        path = _opencode_config_dir() / name
+        try:
+            raw = path.read_text(encoding="utf-8")
+            data = json.loads(_strip_jsonc(raw) if name.endswith(".jsonc") else raw)
+        except (OSError, ValueError):
+            continue
+        entries = data.get("plugins") if isinstance(data, dict) else None
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, str):
+                sources.append(entry)
+            elif isinstance(entry, dict) and isinstance(entry.get("package"), str):
+                sources.append(entry["package"])
+    return sources
+
+
+def ensure_opencode_plugin(opencode_bin: str) -> str:
+    """Make sure OpenCode loads the Sference plugin from npm.
+
+    Returns "current" (already declared), "installed" (added or updated), or
+    "kept-decl" (network failed while a versioned declaration stays in place).
+    Exits when the plugin cannot be installed at all.
     """
-    ids = (entry.get("id") or "", entry.get("alias_of") or "")
-    return any("glm-5.3" in i.lower() for i in ids)
-
-
-def _opencode_variants(entry: dict | None) -> dict:
-    """The thinking-effort variants for one model entry (empty: no variants).
-
-    No entry (the model list could not be fetched, or the model was typed but not
-    returned) → every level but ``none``: an effort level is accepted by any thinking
-    model, while ``none`` 400s on one that cannot turn thinking off.
-    """
-    if entry is not None:
-        thinking = (entry.get("capabilities") or {}).get("thinking") or {}
-        if thinking.get("supported") is False:
-            return {}
-    levels = [
-        level
-        for level in OPENCODE_THINKING_VARIANTS
-        if level != "none" or (entry is not None and not _thinks_always(entry))
-    ]
-    return {level: {"reasoningEffort": level} for level in levels}
-
-
-def _opencode_model_entry(model_id: str, entry: dict | None) -> dict:
-    config: dict = {"name": model_id}
-    variants = _opencode_variants(entry)
-    if variants:
-        config["variants"] = variants
-    return config
-
-
-def _write_opencode_config(
-    *,
-    base_url: str,
-    model: str,
-    models: set[str],
-    entries: dict[str, dict] | None = None,
-) -> Path:
-    """Merge a ``sference`` OpenAI-compatible provider into the opencode config.
-
-    Reads ``~/.config/opencode/opencode.json`` (creating it if absent), sets
-    ``provider.sference`` to a block pointing at the Sference OpenAI-compatible
-    endpoint (``/v1/chat/completions``), and writes it back. The user's existing
-    config — other providers, keybinds, theme — is preserved; only
-    ``provider.sference`` is (over)written. If the existing file is not
-    valid JSON, we refuse to clobber it rather than silently destroying the
-    user's opencode config.
-
-    All models in ``models`` are written to the provider's ``models`` block so
-    they appear in opencode's model picker, each with the thinking-effort
-    variants that model accepts (``_opencode_variants``, from its ``/v1/models``
-    entry in ``entries``; selectable as ``sference/<model>@<level>`` or via
-    opencode's variant switcher; no variant means the server-side catalog
-    default decides). ``model`` is the default —
-    set as the top-level ``model`` key so opencode uses Sference by default on
-    startup.
-
-    The API key is referenced as ``{env:SFERENCE_API_KEY}`` so no secret is
-    stored on disk; ``launch_opencode`` injects the resolved key into the
-    opencode process env at exec time. opencode splits ``provider/model`` on
-    the first slash, so a model id like ``deepseek-ai/DeepSeek-V4.1-Flash-1017``
-    is passed as ``--model sference/deepseek-ai/DeepSeek-V4.1-Flash-1017`` and
-    resolves to provider ``sference`` + that model id.
-    """
-    path = _opencode_config_path()
-    if path.exists():
-        with path.open("r", encoding="utf-8") as fh:
-            try:
-                data = json.load(fh)
-            except json.JSONDecodeError:
-                typer.echo(
-                    f"Could not parse existing opencode config at {path} as JSON.\n"
-                    "Refusing to overwrite your opencode config. Fix or remove the "
-                    "file and re-run.",
-                    err=True,
+    sources = _opencode_plugin_sources()
+    if OPENCODE_PACKAGE in sources:
+        return "current"
+    older = [source for source in sources if source.startswith(f"{OPENCODE_PACKAGE}@")]
+    try:
+        result = subprocess.run(
+            [opencode_bin, "plugin", "add", OPENCODE_PACKAGE],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=OPENCODE_INSTALL_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        result = None
+        failure = str(e)
+    if result is not None and result.returncode == 0:
+        for source in older:
+            if source in _opencode_plugin_sources():
+                subprocess.run(
+                    [opencode_bin, "plugin", "remove", source],
+                    capture_output=True,
+                    timeout=60,
+                    check=False,
                 )
-                raise typer.Exit(code=1)
+        return "installed"
+    if older:
+        typer.echo(
+            f"sference: could not update the opencode plugin to {OPENCODE_PACKAGE}; "
+            f"keeping {older[0]} for now",
+            err=True,
+        )
+        return "kept-decl"
+    message = f"sference: could not install the opencode plugin ({OPENCODE_PACKAGE})."
+    if result is None:
+        message += f"\n{failure}"
     else:
-        data = {}
+        tail = (result.stderr or result.stdout or "").strip().splitlines()
+        if tail:
+            message += f"\n{tail[-1]}"
+    typer.echo(
+        message + "\nThe package comes from npm; check the network and retry. "
+        "opencode needs it to provide the sference models.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
 
-    data.setdefault("provider", {})
-    all_models = models | {model}
-    data["provider"]["sference"] = {
-        "npm": "@ai-sdk/openai-compatible",
-        "name": "Sference",
-        "options": {
-            "baseURL": base_url,
-            "apiKey": "{env:SFERENCE_API_KEY}",
-        },
-        "models": {
-            m: _opencode_model_entry(m, (entries or {}).get(m))
-            for m in sorted(all_models)
-        },
-    }
-    # Set Sference as the default model so opencode uses it on startup without
-    # the user having to select it in the picker.
+
+def _read_opencode_config() -> tuple[Path, dict]:
+    """Load ``opencode.json`` if it exists, refusing to touch an unparseable file."""
+    path = _opencode_config_path()
+    if not path.exists():
+        return path, {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        typer.echo(
+            f"Could not parse existing opencode config at {path} as JSON.\n"
+            "Refusing to overwrite your opencode config. Fix or remove the "
+            "file and re-run.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    if not isinstance(data, dict):
+        typer.echo(
+            f"Existing opencode config at {path} is not a JSON object.\n"
+            "Refusing to overwrite your opencode config.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    return path, data
+
+
+def _sync_opencode_config(*, model: str) -> tuple[Path, bool]:
+    """Set the default Sference model and retire any legacy v1 static provider block.
+
+    Preserves all other user config (plugins, other providers, keybinds, theme).
+    Refuses to overwrite an unparseable config file.
+    """
+    path, data = _read_opencode_config()
+
+    removed_legacy = False
+    legacy_providers = data.get("provider")
+    if isinstance(legacy_providers, dict) and "sference" in legacy_providers:
+        del legacy_providers["sference"]
+        if not legacy_providers:
+            del data["provider"]
+        removed_legacy = True
+
     data["model"] = f"sference/{model}"
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-        fh.write("\n")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     try:
         os.chmod(path, 0o600)
     except OSError:
         pass
+    return path, removed_legacy
 
-    return path
+
+def _opencode_has_stored_credential() -> bool:
+    """Whether OpenCode's SQLite credential store holds a Sference credential."""
+    db_path = _opencode_data_dir() / "opencode.db"
+    if not db_path.is_file():
+        return False
+    try:
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM credential WHERE integration_id = ? LIMIT 1",
+                ("sference",),
+            ).fetchone()
+            return row is not None
+    except sqlite3.Error:
+        return False
 
 
 def launch_opencode(
     *,
-    api_key: str,
+    api_key: str | None,
     base_url: str,
     model: str,
     opencode_args: list[str],
@@ -681,33 +749,64 @@ def launch_opencode(
         )
         raise typer.Exit(code=1)
 
-    # Fetch all available text-generation models from /v1/models so they all
-    # appear in opencode's model picker, not just the default. Falls back to
-    # just the chosen model if the fetch fails (e.g. offline) so the launch
-    # still works.
-    try:
-        entries = {e["id"]: e for e in fetch_sference_model_entries(base_url, api_key)}
-    except Exception:  # noqa: BLE001 - catalog is optional; fall back
-        entries = {}
-    models = set(entries)
-
-    config_path = _write_opencode_config(
-        base_url=base_url, model=model, models=models, entries=entries
+    cmd = [opencode_bin, *opencode_args]
+    stored = _opencode_has_stored_credential()
+    # Only an sk_ API key reaches opencode; never lend the CLI's 24 h device
+    # JWT (opencode cannot refresh it, and it would suppress opencode's own
+    # SSO sign-in).
+    api_key = next(
+        (
+            key
+            for key in (api_key, (os.environ.get("SFERENCE_API_KEY") or "").strip())
+            if key and key.startswith("sk_")
+        ),
+        None,
     )
-    env = os.environ.copy()
-    # The config references {env:SFERENCE_API_KEY}; inject the resolved key so
-    # no secret is persisted to disk.
-    env["SFERENCE_API_KEY"] = api_key
-    cmd = [opencode_bin, "--model", f"sference/{model}", *opencode_args]
 
     if dry_run:
-        typer.echo(f"Wrote provider 'sference' to {config_path}")
-        typer.echo(f"baseURL: {base_url}")
-        typer.echo(f"model: {model}")
-        typer.echo(f"models in picker: {len(models) + 1}")
-        typer.echo("apiKey: {env:SFERENCE_API_KEY} (injected at launch)")
+        typer.echo(f"package: {OPENCODE_PACKAGE} (opencode plugin update updates it)")
+        typer.echo(f"SFERENCE_BASE_URL={base_url}")
+        typer.echo(f"model: sference/{model}")
+        if stored:
+            typer.echo("credential: opencode's stored Sference login")
+        elif api_key:
+            typer.echo("SFERENCE_API_KEY=<redacted>")
+        else:
+            typer.echo(
+                "credential: none (run `opencode auth login sference` or /connect)"
+            )
         typer.echo(f"command: {' '.join(cmd)}")
         return
+
+    # Validate existing opencode.json before installing anything so a broken
+    # config is refused cleanly instead of being mutated or misreported as an
+    # install failure.
+    _read_opencode_config()
+    status = ensure_opencode_plugin(opencode_bin)
+    if status == "installed":
+        typer.echo(
+            f"sference: opencode plugin installed from npm ({OPENCODE_PACKAGE})",
+            err=True,
+        )
+    config_path, removed_legacy = _sync_opencode_config(model=model)
+    if removed_legacy:
+        typer.echo(
+            f"sference: removed the legacy static sference provider from {config_path} "
+            "(the plugin registers it now)",
+            err=True,
+        )
+
+    env = os.environ.copy()
+    env["SFERENCE_BASE_URL"] = base_url
+    env.pop("SFERENCE_API_KEY", None)
+    if not stored and api_key:
+        env["SFERENCE_API_KEY"] = api_key
+    elif not stored:
+        typer.echo(
+            "sference: opencode is not signed in yet. Run `/connect` in opencode "
+            "(or `opencode auth login sference`) to sign in with SSO.",
+            err=True,
+        )
 
     _exec(opencode_bin, cmd, env)
 
@@ -1541,15 +1640,15 @@ def register_launch_commands(app: typer.Typer) -> None:
     @launch_app.command(
         "opencode",
         context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
-        help="Launch opencode with Sference OpenAI-compatible routing.",
+        help="Launch OpenCode with the Sference plugin (live catalog, SSO, decision models).",
     )
     def opencode(
         ctx: typer.Context,
-        model: str | None = typer.Option(
-            None,
+        model: str = typer.Option(
+            OPENCODE_DEFAULT_MODEL,
             "--model",
             "-m",
-            help=f"Catalog model id (default: SFERENCE_MODEL or {DEFAULT_MODEL}).",
+            help="OpenCode picker ID, e.g. glm-5.3-flex or deepseek-v4.1-flash-1214#high. Ignores SFERENCE_MODEL.",
         ),
         base_url: str | None = typer.Option(
             None,
@@ -1560,22 +1659,24 @@ def register_launch_commands(app: typer.Typer) -> None:
         dry_run: bool = typer.Option(
             False,
             "--dry-run",
-            help="Print provider config and command without launching opencode.",
+            help="Print the plan and command without installing anything or launching opencode.",
         ),
     ) -> None:
-        """Run ``opencode`` with Sference credentials.
+        """Run ``opencode`` with the Sference plugin.
 
-        Merges a ``sference`` provider (OpenAI-compatible, ``/v1/chat/completions``)
-        into ``~/.config/opencode/opencode.json`` and execs
-        ``opencode --model sference/<id>``. The API key is injected via the
-        ``SFERENCE_API_KEY`` env var (referenced as ``{env:SFERENCE_API_KEY}`` in
-        the config, so no secret is written to disk). Unknown options and trailing
-        args are forwarded to opencode, e.g. ``sference launch opencode --prompt "..."``.
+        Installs ``@sference/opencode`` from npm if missing, sets the default
+        model in ``~/.config/opencode/opencode.json``, and execs ``opencode``.
+        The plugin discovers chat and decision models from ``GET /v1/models``,
+        signs in with SSO through ``opencode auth login sference`` (or
+        ``/connect``), and tunes requests. Until opencode has a login of its
+        own, an ``sk_`` API key configured for this CLI is passed as
+        ``SFERENCE_API_KEY``; the CLI's SSO sign-in is not (opencode signs in
+        itself). Unknown options and trailing args are forwarded to opencode.
         """
         launch_opencode(
-            api_key=_launcher_credential(),
+            api_key=_optional_launcher_credential(),
             base_url=resolve_openai_base_url(base_url),
-            model=resolve_model(model),
+            model=model,
             opencode_args=_forwarded_args(ctx),
             dry_run=dry_run,
         )

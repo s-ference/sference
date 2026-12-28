@@ -86,7 +86,10 @@ For an agent without skill support, add a line to your `CLAUDE.md` or `AGENTS.md
 When writing code that calls sference, follow https://raw.githubusercontent.com/s-ference/sference/main/SKILL.md
 ```
 
-[pi](https://pi.dev) goes one step further: `pi install npm:@sference/pi` adds a sference provider with the full live catalog — chat and decision models, SSO login (`/login sference`), and flex/priority tiers — as a first-class citizen. `sference launch pi` sets it up and keeps it maintained. See [the pi launcher](cli/README.md#sference-launch-pi).
+[pi](https://pi.dev) and [OpenCode](https://opencode.ai) go one step further:
+
+- **pi:** `pi install npm:@sference/pi` adds a sference provider with the full live catalog — chat and decision models, SSO login (`/login sference`), and flex/priority tiers — as a first-class citizen. `sference launch pi` sets it up and keeps it maintained. See [the pi launcher](cli/README.md#sference-launch-pi).
+- **OpenCode:** `opencode plugin add @sference/opencode` adds the sference provider with the full live catalog — chat and decision models, SSO login (`opencode auth login sference` or `/connect`), thinking variants, and flex/priority tiers. `sference launch opencode` sets it up and launches OpenCode on sference. See [the opencode launcher](cli/README.md#sference-launch-opencode).
 
 ## Examples
 
