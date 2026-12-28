@@ -61,3 +61,15 @@ jobs:
       - name: Typecheck the pi extension
         working-directory: cli/sference_cli/pi_extension
         run: npm run typecheck
+
+      - name: Install opencode extension dev dependencies
+        working-directory: cli/sference_cli/opencode_extension
+        run: npm install --no-package-lock
+
+      - name: Run opencode extension tests
+        working-directory: cli/sference_cli/opencode_extension
+        run: npm test
+
+      - name: Typecheck the opencode extension
+        working-directory: cli/sference_cli/opencode_extension
+        run: npm run typecheck

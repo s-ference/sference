@@ -37,21 +37,29 @@ jobs:
       # Trusted publishing needs npm >= 11.5.1.
       - run: npm install -g npm@^11
 
-      - name: Check tag matches the pi extension version
+      - name: Check tag matches the extension versions
         if: github.ref_type == 'tag'
         run: |
           tag="${GITHUB_REF_NAME#cli-v}"
-          version="$(node -p "require('./cli/sference_cli/pi_extension/package.json').version")"
-          if [ "$version" != "$tag" ]; then
-            echo "::error::pi_extension/package.json is $version but the tag is $tag"
-            exit 1
-          fi
+          for ext in pi_extension opencode_extension; do
+            version="$(node -p "require('./cli/sference_cli/${ext}/package.json').version")"
+            if [ "$version" != "$tag" ]; then
+              echo "::error::${ext}/package.json is $version but the tag is $tag"
+              exit 1
+            fi
+          done
 
       - name: Publish @sference/pi to npm
         if: github.ref_type == 'tag'
         working-directory: cli/sference_cli/pi_extension
         # npm detects the GitHub OIDC environment and mints a short-lived
         # publish token by itself; no NODE_AUTH_TOKEN.
+        run: npm publish --access public
+
+      - name: Publish @sference/opencode to npm
+        if: github.ref_type == 'tag'
+        working-directory: cli/sference_cli/opencode_extension
+        # Same OIDC trusted publishing setup as @sference/pi.
         run: npm publish --access public
 
   publish-cli:
