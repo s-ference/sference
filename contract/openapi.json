@@ -2258,7 +2258,7 @@
             }
           },
           "503": {
-            "description": "Capacity shed (Retry-After; no worker, admission or billing capacity) or worker/billing temporarily unavailable; no charge",
+            "description": "Capacity shed (no worker, admission or billing capacity) or worker/billing temporarily unavailable; retry after the Retry-After header; no charge",
             "content": {
               "application/json": {
                 "schema": {
@@ -2377,7 +2377,7 @@
             }
           },
           "503": {
-            "description": "Capacity shed (Retry-After; no worker, admission or billing capacity) or worker/billing temporarily unavailable; no charge",
+            "description": "Capacity shed (no worker, admission or billing capacity) or worker/billing temporarily unavailable; retry after the Retry-After header; no charge",
             "content": {
               "application/json": {
                 "schema": {
@@ -3623,6 +3623,16 @@
           "max_tokens": {
             "type": "integer"
           },
+          "routing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestRouting"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/AnthropicMessage"
@@ -4258,6 +4268,16 @@
         "properties": {
           "model": {
             "type": "string"
+          },
+          "routing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestRouting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "messages": {
             "items": {
@@ -5451,6 +5471,134 @@
         "required": [],
         "title": "ReasoningConfig"
       },
+      "RequestRouting": {
+        "properties": {
+          "policy": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 80,
+            "minLength": 1
+          },
+          "allow_external": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "providers": {
+            "oneOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 32,
+            "minLength": 1
+          },
+          "regions": {
+            "oneOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "max_attempts": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 16,
+            "minimum": 1
+          },
+          "timeout_ms": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 3600000,
+            "minimum": 100
+          },
+          "attempt_timeout_ms": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 3600000,
+            "minimum": 100
+          },
+          "max_latency_ms": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 3600000,
+            "minimum": 1
+          },
+          "max_cost_micros": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 1000000000000
+          },
+          "hedge": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoutingHedge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "RequestRouting"
+      },
       "ResponseCreateRequest": {
         "properties": {
           "model": {
@@ -5633,6 +5781,16 @@
             "maximum": 300,
             "minimum": 5,
             "description": "Maximum projected wait behind already-queued work, in seconds (pending time already spent counts against it). Your own prompt's prefill time is not counted \u2014 the bound is on congestion, not prompt size. Admission control, best effort \u2014 an admitted request is served to completion. Incompatible with `background: true` (background rows queue by design); flex-tier requests count their deliberate dispatch hold against the bound."
+          },
+          "routing": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestRouting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "metadata": {
             "$ref": "#/components/schemas/ResponseMetadata"
@@ -6090,6 +6248,34 @@
         ],
         "title": "ResponseUsage"
       },
+      "RoutingHedge": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "delayed",
+              "parallel"
+            ],
+            "default": "off"
+          },
+          "delay_ms": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maximum": 300000,
+            "minimum": 1
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "RoutingHedge"
+      },
       "ScoreAnswer": {
         "properties": {
           "type": {
@@ -6540,6 +6726,34 @@
             "description": "Whether the model can reason before answering.",
             "default": false
           },
+          "mandatory": {
+            "type": "boolean",
+            "description": "When true, thinking cannot be disabled: reasoning effort 'none', enable_thinking false and Anthropic thinking.type 'disabled' are rejected with a 400. Send the lowest supported effort instead. Always false when thinking is not supported.",
+            "default": false
+          },
+          "supported_efforts": {
+            "oneOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "max",
+                    "xhigh",
+                    "high",
+                    "medium",
+                    "low",
+                    "minimal",
+                    "none"
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reasoning effort values this model accepts, highest first. Includes 'none' unless thinking is mandatory. Several levels may map onto the same depth of the model's own. Null means no allowlist: every effort value is accepted (it may have no effect), or the model does not support thinking. Never null when thinking is mandatory."
+          },
           "types": {
             "$ref": "#/components/schemas/ThinkingCapabilityTypes"
           }
@@ -6562,6 +6776,44 @@
         "required": [],
         "title": "ThinkingCapabilityTypes",
         "description": "Which `thinking` request types it accepts."
+      },
+      "TierRates": {
+        "properties": {
+          "input_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cached_input_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "TierRates",
+        "description": "Per-1M-token USD rates for requests arriving outside the off-peak window."
       },
       "UsageByKeyItem": {
         "properties": {
@@ -7039,6 +7291,17 @@
               }
             ],
             "description": "Off-peak discount on this model; null when none is offered."
+          },
+          "tiers": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/V1TierPricing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prices by service tier (`flex`, `priority`, `batch`); null when none is derivable."
           }
         },
         "type": "object",
@@ -7072,6 +7335,69 @@
           "timezone"
         ],
         "title": "V1OffPeakPricing"
+      },
+      "V1TierPrices": {
+        "properties": {
+          "rates": {
+            "$ref": "#/components/schemas/TierRates"
+          },
+          "off_peak_rates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TierRates"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-1M-token USD rates for requests arriving inside the off-peak window; null when this tier is not discounted off-peak (batch) or the model offers no window."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rates"
+        ],
+        "title": "V1TierPrices"
+      },
+      "V1TierPricing": {
+        "properties": {
+          "flex": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/V1TierPrices"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`service_tier: 'flex'` prices. Flex takes the lower of its own discount and the off-peak one, never both."
+          },
+          "priority": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/V1TierPrices"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`service_tier: 'priority'` prices. Inside the off-peak window the premium rates are discounted."
+          },
+          "batch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/V1TierPrices"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Batch API (`/v1/batches`) prices. Batch is not discounted off-peak."
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "V1TierPricing"
       }
     },
     "securitySchemes": {
