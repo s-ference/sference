@@ -16,6 +16,23 @@ export interface OffPeak {
 	price_factor: number;
 }
 
+/** Per-million-token USD rates for one service tier, as the catalog publishes them. */
+export interface TierRates {
+	input_per_million_usd?: number | null;
+	output_per_million_usd?: number | null;
+	cached_input_per_million_usd?: number | null;
+}
+
+/**
+ * One tier's published prices: pick `off_peak_rates` for a request that arrived inside the
+ * model's off-peak window (when published), `rates` otherwise. Each set is what a request
+ * on that tier is charged — no multipliers to apply.
+ */
+export interface TierPrices {
+	rates: TierRates;
+	off_peak_rates?: TierRates | null;
+}
+
 /** One entry of the `GET /v1/models` response (the fields this extension reads). */
 export interface SferenceCatalogModel {
 	id: string;
@@ -35,6 +52,12 @@ export interface SferenceCatalogModel {
 		output_per_million_usd?: number | null;
 		cached_input_per_million_usd?: number | null;
 		off_peak?: OffPeak | null;
+		/** Effective rates by service tier, outside and inside the off-peak window. */
+		tiers?: {
+			flex?: TierPrices | null;
+			priority?: TierPrices | null;
+			batch?: TierPrices | null;
+		} | null;
 	};
 	/** ISO date the model is retired; retired models are skipped. */
 	retires_on?: string | null;

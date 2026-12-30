@@ -15,7 +15,7 @@
  */
 
 import { FLEX_PRICE_FACTOR, PRIORITY_PRICE_FACTOR } from "./config.ts";
-import type { OffPeak } from "./catalog.ts";
+import type { OffPeak, SferenceCatalogModel, TierRates } from "./catalog.ts";
 
 export interface UsageCost {
 	input: number;
@@ -99,6 +99,40 @@ export function priceFactor(options: {
 	// Flex and off-peak are both discounts: the lower one wins. Priority is a
 	// premium, so it multiplies with the off-peak discount instead.
 	return options.servedTier === "priority" ? tier * offPeakFactor : Math.min(tier, offPeakFactor);
+}
+
+export type TierPricing = NonNullable<SferenceCatalogModel["pricing"]>["tiers"];
+
+/**
+ * The served tier's published rates for a request that arrived at `requestedAt`:
+ * the off-peak set when the model offers a window and the request arrived inside it
+ * (and the tier is discounted there — batch is not, and flex already takes the lower),
+ * otherwise the standard set. Undefined when the catalog publishes no rates for the
+ * tier (an older API, or a tier the model is not sold on): the list x priceFactor()
+ * path applies instead.
+ */
+export function publishedTierRates(
+	tiers: TierPricing,
+	servedTier: string | undefined,
+	offPeak: OffPeak | null | undefined,
+	requestedAt: number,
+): TierRates | undefined {
+	const published =
+		servedTier === "flex" ? tiers?.flex : servedTier === "priority" ? tiers?.priority : undefined;
+	if (!published) return undefined;
+	const inWindow =
+		offPeak && offPeak.price_factor > 0 && offPeak.price_factor < 1 && inOffPeakWindow(offPeak, requestedAt);
+	return inWindow && published.off_peak_rates ? published.off_peak_rates : published.rates;
+}
+
+/** pi's per-million rate shape from a published tier's rates (cache write is never priced). */
+export function ratesFrom(tier: TierRates): Rates {
+	return {
+		input: tier.input_per_million_usd ?? 0,
+		output: tier.output_per_million_usd ?? 0,
+		cacheRead: tier.cached_input_per_million_usd ?? tier.input_per_million_usd ?? 0,
+		cacheWrite: 0,
+	};
 }
 
 /** Cost of `tokens` at `rates` (per million) scaled by `factor`. */

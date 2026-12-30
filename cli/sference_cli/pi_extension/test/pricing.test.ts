@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { costFor, inOffPeakWindow, priceFactor } from "../lib/pricing.ts";
+import { costFor, inOffPeakWindow, priceFactor, publishedTierRates, ratesFrom } from "../lib/pricing.ts";
 
 const offPeak = { start: "22:00", end: "06:00", timezone: "Europe/Berlin", price_factor: 0.5 };
 // Europe/Berlin is UTC+1 in December.
@@ -100,5 +100,60 @@ describe("costFor", () => {
 		assert.ok(Math.abs(cost.cacheRead - 0.03) < 1e-12);
 		assert.equal(cost.cacheWrite, 0);
 		assert.ok(Math.abs(cost.total - 0.535) < 1e-12);
+	});
+});
+
+describe("published tier rates", () => {
+	const rates = {
+		flex: { input_per_million_usd: 0.84, output_per_million_usd: 2.94, cached_input_per_million_usd: 0.182 },
+		priority: { input_per_million_usd: 1.56, output_per_million_usd: 5.46, cached_input_per_million_usd: 0.338 },
+		batch: { input_per_million_usd: 0.6, output_per_million_usd: 2.1, cached_input_per_million_usd: 0.13 },
+	};
+	const offPeakRates = {
+		flex: { ...rates.flex, input_per_million_usd: 0.6, output_per_million_usd: 2.1, cached_input_per_million_usd: 0.13 },
+		priority: { ...rates.priority, input_per_million_usd: 0.78, output_per_million_usd: 2.73, cached_input_per_million_usd: 0.169 },
+	};
+	const tiers = {
+		flex: { rates: rates.flex, offPeakRates: offPeakRates.flex },
+		priority: { rates: rates.priority, offPeakRates: offPeakRates.priority },
+		// Batch is never discounted off-peak: no offPeakRates published.
+		batch: { rates: rates.batch, offPeakRates: null },
+	};
+	const tokens = { input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 0 };
+	const sum = (r: { input: number; output: number; cacheRead: number; cacheWrite: number }) =>
+		r.input + r.output + r.cacheRead;
+
+	it("charges published rates as is, by arrival time: off-peak set at night, standard by day", () => {
+		const day = publishedTierRates(tiers, "flex", offPeak, berlinNoon);
+		const night = publishedTierRates(tiers, "flex", offPeak, berlin2300);
+		assert.ok(day && night);
+		assert.ok(Math.abs(costFor(tokens, ratesFrom(day), 1).total - 3.962) < 1e-12);
+		assert.ok(Math.abs(costFor(tokens, ratesFrom(night), 1).total - 2.83) < 1e-12);
+	});
+
+	it("uses published priority off-peak rates inside the window (already discounted, never twice)", () => {
+		const night = publishedTierRates(tiers, "priority", offPeak, berlin2300);
+		assert.ok(night);
+		const cost = costFor(tokens, ratesFrom(night), 1);
+		assert.ok(Math.abs(cost.total - (0.78 + 2.73 + 0.169)) < 1e-12);
+	});
+
+	it("does not select batch prices by served tier: batch is a separate request dimension", () => {
+		assert.equal(publishedTierRates(tiers, "default", offPeak, berlin2300), undefined);
+		// And batch publishes no off-peak set, since it is never discounted in the window.
+		assert.equal(tiers.batch.offPeakRates, null);
+	});
+
+	it("falls back to list x priceFactor() when the tier is not published", () => {
+		assert.equal(publishedTierRates(tiers, "default", offPeak, berlin2300), undefined);
+		assert.equal(publishedTierRates(undefined, "flex", offPeak, berlin2300), undefined);
+		assert.equal(publishedTierRates({}, "priority", offPeak, berlin2300), undefined);
+	});
+
+	it("a tier with no off-peak set is not discounted by the window", () => {
+		const only = { flex: { rates: rates.flex } };
+		const r = publishedTierRates(only, "flex", offPeak, berlin2300);
+		assert.ok(r);
+		assert.ok(Math.abs(sum(ratesFrom(r)) - (0.84 + 2.94 + 0.182)) < 1e-12);
 	});
 });

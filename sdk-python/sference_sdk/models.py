@@ -501,6 +501,11 @@ class ThinkingCapabilityTypes(ApiModel):
 
 class ThinkingCapability(ApiModel):
     supported: bool = False
+    # True when thinking cannot be disabled: effort 'none', enable_thinking false and
+    # Anthropic thinking.type 'disabled' are rejected. Always false when unsupported.
+    mandatory: bool = False
+    # Effort values accepted, highest first; None = every effort is accepted (or no thinking).
+    supported_efforts: list[str] | None = None
     types: ThinkingCapabilityTypes = Field(default_factory=ThinkingCapabilityTypes)
 
 
@@ -519,11 +524,38 @@ class OffPeakPricing(ApiModel):
     price_factor: float
 
 
+class TierRates(ApiModel):
+    """Per-1M-token USD rates for one service tier (``input``, ``output``, ``cached_input``)."""
+
+    input_per_million_usd: float | None = None
+    output_per_million_usd: float | None = None
+    cached_input_per_million_usd: float | None = None
+
+
+class TierPrices(ApiModel):
+    """One tier's prices: pick ``off_peak_rates`` for a request arriving inside the model's
+    off-peak window (when set), ``rates`` otherwise. Each set is what a request on that tier
+    is charged — no multipliers to apply."""
+
+    rates: TierRates
+    off_peak_rates: TierRates | None = None
+
+
+class TierPricing(ApiModel):
+    """Prices by ``service_tier``, each a complete rate set outside and inside the off-peak
+    window (the catalog's absolute tier rates, or its multiplier applied to the list rates)."""
+
+    flex: TierPrices | None = None
+    priority: TierPrices | None = None
+    batch: TierPrices | None = None
+
+
 class ModelPricing(ApiModel):
     input_per_million_usd: float | None = None
     output_per_million_usd: float | None = None
     cached_input_per_million_usd: float | None = None
     off_peak: OffPeakPricing | None = None
+    tiers: TierPricing | None = None
 
 
 class ModelInfo(ApiModel):
