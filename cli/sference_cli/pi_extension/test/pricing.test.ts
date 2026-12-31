@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import type { SferenceCatalogModel } from "../lib/catalog.ts";
 import { costFor, inOffPeakWindow, priceFactor, publishedTierRates, ratesFrom } from "../lib/pricing.ts";
 
 const offPeak = { start: "22:00", end: "06:00", timezone: "Europe/Berlin", price_factor: 0.5 };
@@ -109,15 +110,15 @@ describe("published tier rates", () => {
 		priority: { input_per_million_usd: 1.56, output_per_million_usd: 5.46, cached_input_per_million_usd: 0.338 },
 		batch: { input_per_million_usd: 0.6, output_per_million_usd: 2.1, cached_input_per_million_usd: 0.13 },
 	};
-	const offPeakRates = {
+	const nightRates = {
 		flex: { ...rates.flex, input_per_million_usd: 0.6, output_per_million_usd: 2.1, cached_input_per_million_usd: 0.13 },
 		priority: { ...rates.priority, input_per_million_usd: 0.78, output_per_million_usd: 2.73, cached_input_per_million_usd: 0.169 },
 	};
 	const tiers = {
-		flex: { rates: rates.flex, offPeakRates: offPeakRates.flex },
-		priority: { rates: rates.priority, offPeakRates: offPeakRates.priority },
-		// Batch is never discounted off-peak: no offPeakRates published.
-		batch: { rates: rates.batch, offPeakRates: null },
+		flex: { rates: rates.flex, off_peak_rates: nightRates.flex },
+		priority: { rates: rates.priority, off_peak_rates: nightRates.priority },
+		// Batch is never discounted off-peak: no off_peak_rates published.
+		batch: { rates: rates.batch, off_peak_rates: null },
 	};
 	const tokens = { input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 0 };
 	const sum = (r: { input: number; output: number; cacheRead: number; cacheWrite: number }) =>
@@ -141,13 +142,44 @@ describe("published tier rates", () => {
 	it("does not select batch prices by served tier: batch is a separate request dimension", () => {
 		assert.equal(publishedTierRates(tiers, "default", offPeak, berlin2300), undefined);
 		// And batch publishes no off-peak set, since it is never discounted in the window.
-		assert.equal(tiers.batch.offPeakRates, null);
+		assert.equal(tiers.batch.off_peak_rates, null);
 	});
 
 	it("falls back to list x priceFactor() when the tier is not published", () => {
 		assert.equal(publishedTierRates(tiers, "default", offPeak, berlin2300), undefined);
 		assert.equal(publishedTierRates(undefined, "flex", offPeak, berlin2300), undefined);
 		assert.equal(publishedTierRates({}, "priority", offPeak, berlin2300), undefined);
+	});
+
+	it("reads the keys exactly as GET /v1/models publishes them", () => {
+		// A verbatim entry (snake_case, like `off_peak` and `price_factor`): the extension does
+		// no key conversion, so a camelCase read would silently fall back to daytime rates.
+		const entry = {
+			id: "zai-org/GLM-5.3",
+			pricing: {
+				input_per_million_usd: 1.2,
+				off_peak: { start: "22:00", end: "06:00", timezone: "Europe/Berlin", price_factor: 0.5 },
+				tiers: {
+					flex: {
+						rates: { input_per_million_usd: 0.84, output_per_million_usd: 2.94, cached_input_per_million_usd: 0.182 },
+						off_peak_rates: { input_per_million_usd: 0.6, output_per_million_usd: 2.1, cached_input_per_million_usd: 0.13 },
+					},
+					priority: {
+						rates: { input_per_million_usd: 1.56, output_per_million_usd: 5.46, cached_input_per_million_usd: 0.338 },
+						off_peak_rates: { input_per_million_usd: 0.78, output_per_million_usd: 2.73, cached_input_per_million_usd: 0.169 },
+					},
+				},
+			},
+		} satisfies SferenceCatalogModel;
+		const flex = publishedTierRates(entry.pricing!.tiers!, "flex", entry.pricing!.off_peak!, berlin2300);
+		assert.ok(flex);
+		assert.equal(flex.input_per_million_usd, 0.6);
+		const priority = publishedTierRates(entry.pricing!.tiers!, "priority", entry.pricing!.off_peak!, berlin2300);
+		assert.ok(priority);
+		assert.equal(priority.output_per_million_usd, 2.73);
+		const day = publishedTierRates(entry.pricing!.tiers!, "flex", entry.pricing!.off_peak!, berlinNoon);
+		assert.ok(day);
+		assert.equal(day.input_per_million_usd, 0.84);
 	});
 
 	it("a tier with no off-peak set is not discounted by the window", () => {

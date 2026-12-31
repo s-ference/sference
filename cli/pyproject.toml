@@ -1,6 +1,6 @@
 [project]
 name = "sference-cli"
-version = "0.14.0"
+version = "0.15.0"
 description = "sference command-line interface"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,7 +23,7 @@ classifiers = [
 ]
 dependencies = [
     "typer>=0.24.1",
-    "sference-sdk>=0.4.0",
+    "sference-sdk>=0.6.0",
 ]
 
 [project.urls]
