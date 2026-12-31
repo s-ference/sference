@@ -6777,44 +6777,6 @@
         "title": "ThinkingCapabilityTypes",
         "description": "Which `thinking` request types it accepts."
       },
-      "TierRates": {
-        "properties": {
-          "input_per_million_usd": {
-            "oneOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "output_per_million_usd": {
-            "oneOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "cached_input_per_million_usd": {
-            "oneOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [],
-        "title": "TierRates",
-        "description": "Per-1M-token USD rates for requests arriving outside the off-peak window."
-      },
       "UsageByKeyItem": {
         "properties": {
           "api_key_id": {
@@ -7336,21 +7298,61 @@
         ],
         "title": "V1OffPeakPricing"
       },
-      "V1TierPrices": {
+      "V1OffPeakTierRates": {
         "properties": {
-          "rates": {
-            "$ref": "#/components/schemas/TierRates"
-          },
-          "off_peak_rates": {
+          "input_per_million_usd": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/TierRates"
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Per-1M-token USD rates for requests arriving inside the off-peak window; null when this tier is not discounted off-peak (batch) or the model offers no window."
+            "description": "USD per 1M uncached input tokens; null when the model has no input price."
+          },
+          "output_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD per 1M output tokens; null when the model has no output price."
+          },
+          "cached_input_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD per 1M input tokens read from the prompt cache; null when the model has no input price."
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "V1OffPeakTierRates"
+      },
+      "V1TierPrices": {
+        "properties": {
+          "rates": {
+            "$ref": "#/components/schemas/V1TierRates"
+          },
+          "off_peak_rates": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/V1OffPeakTierRates"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-1M-token USD rates for a request arriving inside the off-peak window. Null when that would be the same as `rates`: the tier is not discounted off-peak (batch) or the model offers no window in effect."
           }
         },
         "type": "object",
@@ -7398,6 +7400,47 @@
         "type": "object",
         "required": [],
         "title": "V1TierPricing"
+      },
+      "V1TierRates": {
+        "properties": {
+          "input_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD per 1M uncached input tokens; null when the model has no input price."
+          },
+          "output_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD per 1M output tokens; null when the model has no output price."
+          },
+          "cached_input_per_million_usd": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD per 1M input tokens read from the prompt cache; null when the model has no input price."
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "V1TierRates",
+        "description": "Per-1M-token USD rates for a request arriving outside the off-peak window."
       }
     },
     "securitySchemes": {

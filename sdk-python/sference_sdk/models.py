@@ -532,13 +532,17 @@ class TierRates(ApiModel):
     cached_input_per_million_usd: float | None = None
 
 
+class OffPeakTierRates(TierRates):
+    """Rates for a request arriving inside the off-peak window."""
+
+
 class TierPrices(ApiModel):
     """One tier's prices: pick ``off_peak_rates`` for a request arriving inside the model's
     off-peak window (when set), ``rates`` otherwise. Each set is what a request on that tier
     is charged — no multipliers to apply."""
 
     rates: TierRates
-    off_peak_rates: TierRates | None = None
+    off_peak_rates: OffPeakTierRates | None = None
 
 
 class TierPricing(ApiModel):
