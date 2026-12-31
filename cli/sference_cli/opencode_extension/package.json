@@ -1,6 +1,6 @@
 {
 	"name": "@sference/opencode",
-	"version": "0.14.0",
+	"version": "0.15.0",
 	"description": "sference provider plugin for OpenCode: live /v1/models catalog (chat and decision models), SSO login, queue-wait tuning, flex/priority tiers and off-peak pricing. Published in lockstep with the sference CLI.",
 	"type": "module",
 	"license": "Apache-2.0",
