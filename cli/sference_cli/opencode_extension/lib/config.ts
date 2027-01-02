@@ -8,11 +8,6 @@ function positiveIntFromEnv(name: string, fallback: number): number {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function positiveFloatFromEnv(name: string, fallback: number): number {
-	const parsed = Number.parseFloat(process.env[name] ?? "");
-	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
 /**
  * `SFERENCE_BASE_URL` follows the CLI's convention (the API origin), but a
  * value that already ends in `/v1` is accepted too.
@@ -54,18 +49,6 @@ export function queueWaitForTier(tier: unknown, override: number = requestedQueu
  * it to the window with the real prompt length.
  */
 export const MAX_OUTPUT_TOKENS = 32768;
-
-/**
- * Flex bills every token component at this factor of list price: the
- * catalog-wide default, which every live model uses today.
- */
-export const FLEX_PRICE_FACTOR = positiveFloatFromEnv("SFERENCE_FLEX_PRICE_FACTOR", 0.7);
-
-/**
- * Priority bills every token component at this factor of list price (a
- * premium, for being scheduled ahead of default traffic).
- */
-export const PRIORITY_PRICE_FACTOR = positiveFloatFromEnv("SFERENCE_PRIORITY_PRICE_FACTOR", 1.3);
 
 /** Re-check /v1/models at most this often within one server process. */
 export const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;

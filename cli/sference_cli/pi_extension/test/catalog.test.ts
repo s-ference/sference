@@ -17,6 +17,16 @@ const deepseek = {
 		output_per_million_usd: 1.32,
 		cached_input_per_million_usd: 0.03,
 		off_peak: { start: "22:00", end: "06:00", timezone: "Europe/Berlin", price_factor: 0.5 },
+		tiers: {
+			flex: {
+				rates: { input_per_million_usd: 0.245, output_per_million_usd: 0.924, cached_input_per_million_usd: 0.021 },
+				off_peak_rates: { input_per_million_usd: 0.175, output_per_million_usd: 0.66, cached_input_per_million_usd: 0.015 },
+			},
+			priority: {
+				rates: { input_per_million_usd: 0.455, output_per_million_usd: 1.716, cached_input_per_million_usd: 0.039 },
+				off_peak_rates: { input_per_million_usd: 0.2275, output_per_million_usd: 0.858, cached_input_per_million_usd: 0.0195 },
+			},
+		},
 	},
 };
 const glmAlias = {
@@ -50,7 +60,17 @@ describe("fromCatalog: chat", () => {
 			maxTokens: MAX_OUTPUT_TOKENS,
 			// The server applies and clamps the output cap itself.
 			compat: { supportsMaxOutputTokens: false },
+			// Only the tiers the catalog publishes prices for.
+			serviceTiers: ["flex", "priority"],
 		});
+	});
+
+	it("offers no tier the catalog publishes no prices for", () => {
+		const tiersOf = (entry: Parameters<typeof fromCatalog>[0]) => (fromCatalog(entry) as { serviceTiers?: string[] }).serviceTiers;
+		assert.deepEqual(tiersOf({ ...deepseek, pricing: { input_per_million_usd: 0.35, output_per_million_usd: 1.32 } }), []);
+		assert.deepEqual(tiersOf({ id: "x/unpriced" }), []);
+		const flexOnly = { ...deepseek, pricing: { ...deepseek.pricing, tiers: { flex: deepseek.pricing.tiers.flex } } };
+		assert.deepEqual(tiersOf(flexOnly), ["flex"]);
 	});
 
 	it("never offers thinking off to a model that always reasons", () => {
@@ -96,12 +116,14 @@ describe("fromCatalog: decisions", () => {
 describe("usableEntries", () => {
 	const now = Date.parse("2026-12-02T12:00:00Z");
 
-	it("keeps chat and decision models, drops other modalities and retired ones", () => {
+	it("keeps chat and decision models, drops aliases, other modalities, and retired ones", () => {
 		const ids = usableEntries(
 			{
 				data: [
 					deepseek,
 					clef,
+					// The same deployment under another name: listed once, under its target.
+					glmAlias,
 					{ id: "x/embed", modality: "embeddings" },
 					{ id: "x/old", retires_on: "2026-11-01" },
 					{ id: "x/later", retires_on: "2027-01-01" },

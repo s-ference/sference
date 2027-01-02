@@ -19,6 +19,16 @@ const deepseek = {
 		output_per_million_usd: 1.32,
 		cached_input_per_million_usd: 0.03,
 		off_peak: { start: "22:00", end: "06:00", timezone: "Europe/Berlin", price_factor: 0.5 },
+		tiers: {
+			flex: {
+				rates: { input_per_million_usd: 0.245, output_per_million_usd: 0.924, cached_input_per_million_usd: 0.021 },
+				off_peak_rates: { input_per_million_usd: 0.175, output_per_million_usd: 0.66, cached_input_per_million_usd: 0.015 },
+			},
+			priority: {
+				rates: { input_per_million_usd: 0.455, output_per_million_usd: 1.716, cached_input_per_million_usd: 0.039 },
+				off_peak_rates: { input_per_million_usd: 0.2275, output_per_million_usd: 0.858, cached_input_per_million_usd: 0.0195 },
+			},
+		},
 	},
 };
 
@@ -162,9 +172,28 @@ describe("catalogModels", () => {
 		assert.deepEqual(priority.body, { service_tier: "priority" });
 		assert.deepEqual(priority.experimental?.speed, { base: base.id, id: "priority", faster: true });
 
-		// At berlin2300 (off-peak 0.5x): default=0.5x, flex=min(0.7,0.5)=0.5x, priority=1.3*0.5=0.65x.
-		assert.ok(Math.abs(base.cost[0]!.input - 0.35 * 0.5) < 1e-12);
-		assert.ok(Math.abs(flex.cost[0]!.input - 0.35 * 0.5) < 1e-12);
-		assert.ok(Math.abs(priority.cost[0]!.input - 0.35 * 0.65) < 1e-12);
+		// At berlin2300 each variant carries the off-peak rates the catalog
+		// published for its tier (the base model: list x the window's factor).
+		assert.ok(Math.abs(base.cost[0]!.input - 0.175) < 1e-12);
+		assert.ok(Math.abs(flex.cost[0]!.input - 0.175) < 1e-12);
+		assert.ok(Math.abs(priority.cost[0]!.input - 0.2275) < 1e-12);
+		const atNoon = catalogModels([deepseek, clef], berlinNoon);
+		const flexNoon = atNoon.find((m) => m.id === "deepseek-v4.1-flash-1017-flex")!;
+		const priorityNoon = atNoon.find((m) => m.id === "deepseek-v4.1-flash-1017-priority")!;
+		assert.ok(Math.abs(flexNoon.cost[0]!.input - 0.245) < 1e-12);
+		assert.ok(Math.abs(priorityNoon.cost[0]!.input - 0.455) < 1e-12);
+	});
+
+	it("offers no tier variant the catalog publishes no prices for", () => {
+		const unpriced = { ...deepseek, pricing: { input_per_million_usd: 0.35, output_per_million_usd: 1.32 } };
+		assert.deepEqual(
+			catalogModels([unpriced], berlinNoon).map((m) => m.id),
+			["deepseek-v4.1-flash-1017"],
+		);
+		const flexOnly = { ...deepseek, pricing: { ...deepseek.pricing, tiers: { flex: deepseek.pricing.tiers.flex } } };
+		assert.deepEqual(
+			catalogModels([flexOnly], berlinNoon).map((m) => m.id),
+			["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017-flex"],
+		);
 	});
 });

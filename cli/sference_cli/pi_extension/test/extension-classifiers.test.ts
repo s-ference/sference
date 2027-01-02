@@ -44,9 +44,13 @@ describe("with a System One adapter", () => {
 		assert.deepEqual(result, { decision: "ok" });
 		assert.equal(classifyCalls[0]?.thisId, "typesafe");
 
-		// The seed catalog stays chat-only; decisions arrive with /v1/models.
+		// The seed is a snapshot of the live catalog, so its decision models are
+		// offered before the first fetch too.
 		const models = config.models as Array<{ id: string; type?: string }>;
-		assert.ok(models.every((model) => model.type !== "classifier"));
+		assert.deepEqual(
+			models.filter((model) => model.type === "classifier").map((model) => model.id).sort(),
+			["Cloudflare/clef", "baselabs/mammoth-1"],
+		);
 	});
 
 	it("keeps and re-stamps decision models from the stored catalog", async () => {
@@ -58,7 +62,9 @@ describe("with a System One adapter", () => {
 			stored: {
 				checkedAt: Date.now(),
 				models: [
-					{ id: "x/chat", name: "Chat", input: ["text"], type: "chat" },
+					// serviceTiers records which tiers the catalog published prices
+					// for when this entry was stored; the picker offers exactly those.
+					{ id: "x/chat", name: "Chat", input: ["text"], type: "chat", serviceTiers: ["flex", "priority"] },
 					// As an older extension stored it: no provider fields, no compat.
 					{ id: "x/decide", name: "Decide", input: ["text"], type: "classifier" },
 				],

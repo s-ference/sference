@@ -24,7 +24,7 @@ If you use the [sference CLI](https://pypi.org/project/sference-cli/), none of t
 - **Short chat IDs** — use `sference/glm-5.3` or `sference/deepseek-v4.1-flash-1214`. Names are lowercase and omit the lab unless two models share a name. API requests still use the full catalog ID.
 - **Thinking effort variants** — select `#none`, `#low`, `#medium`, `#high`, `#xhigh`, or `#max` (for example `sference/deepseek-v4.1-flash-1214#high`). Models that always reason (such as GLM-5.3 and its aliases) omit `#none` so requests never 400.
 - **System One decision models** (`sference/Cloudflare/clef` and friends) registered with OpenCode's native System One adapter (`/v1/systemone`, inline images in root `images`).
-- **Service tiers** — pick the plain chat model for realtime, `-flex` for discounted tokens (0.7× list price, up to 30 min queue wait with HTTP timeouts disabled), or `-priority` for faster scheduling at a premium (1.3× list price; requires organization access).
+- **Service tiers** — pick the plain chat model for realtime, `-flex` for discounted tokens (up to 30 min queue wait with HTTP timeouts disabled), or `-priority` for faster scheduling at a premium (requires organization access). Each variant is priced at the per-tier rates `GET /v1/models` publishes for the model, including its off-peak rates inside the off-peak window. A model the catalog publishes no tier prices for gets no tier variants.
 - **SSO, API key, and env auth** — `opencode auth login sference` runs the RFC 8628 device flow with automatic rotating-token refresh, alongside API key entry and `SFERENCE_API_KEY`.
 - **`/sference-refresh`** — re-fetch the catalog on demand.
 - **`Retry-After` handling** — respects server `Retry-After` / `Retry-After-Ms` headers on 429 and 503 responses inside OpenCode's retry loop.
@@ -45,8 +45,6 @@ The plugin reads the same environment variables as the CLI and `@sference/pi`:
 | `SFERENCE_BASE_URL` | API base URL (default `https://api.sference.com`; `/v1` appended if missing). Can also be set via plugin `options.baseURL` in `opencode.json`. |
 | `SFERENCE_MAX_QUEUE_WAIT_S` | Explicit queue wait cap in seconds (clamped 5–300; overrides the Flex unbounded default) |
 | `SFERENCE_CATALOG_TIMEOUT_S` | Timeout for `GET /v1/models` in seconds (default 10) |
-| `SFERENCE_FLEX_PRICE_FACTOR` | Flex price multiplier (default 0.7) |
-| `SFERENCE_PRIORITY_PRICE_FACTOR` | Priority price multiplier (default 1.3) |
 | `OPENCODE_OFFLINE` | Skip background `/v1/models` refresh on startup |
 
 ## Requirements
