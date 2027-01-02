@@ -14,6 +14,7 @@ import { type Model, normalizeContext } from "@earendil-works/pi-ai";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
 import sferenceProvider from "../index.ts";
 import { CHAT_API, DEFAULT_MODEL, PROVIDER_ID } from "../lib/config.ts";
+import type { CatalogPricing } from "../lib/catalog.ts";
 import {
 	LIST_COST,
 	RATES,
@@ -62,7 +63,7 @@ describe("model tiers", () => {
 		const config = providers.get(PROVIDER_ID)!;
 		const models = config.models as Model<"openai-responses">[];
 		const requests: Record<string, unknown>[] = [];
-		for (const id of ["glm-5.3-flex", "glm-5.3-priority", "glm-5.3", "deepseek-v4.1-flash-1214"]) {
+		for (const id of ["glm-5.4-flex", "glm-5.4-priority", "glm-5.4", "deepseek-v4.1-flash-1214"]) {
 			const entry = models.find((m) => m.id === id);
 			assert.ok(entry, id);
 			const model = { ...entry, provider: PROVIDER_ID, baseUrl: "https://example.invalid/v1" };
@@ -81,9 +82,9 @@ describe("model tiers", () => {
 		assert.deepEqual(
 			requests.map(({ model, service_tier, max_queue_wait_s }) => [model, service_tier, max_queue_wait_s]),
 			[
-				["zai-org/GLM-5.3", "flex", undefined],
-				["zai-org/GLM-5.3", "priority", 300],
-				["zai-org/GLM-5.3", undefined, 300],
+				["zai-org/GLM-5.4", "flex", undefined],
+				["zai-org/GLM-5.4", "priority", 300],
+				["zai-org/GLM-5.4", undefined, 300],
 				["deepseek-ai/DeepSeek-V4.1-Flash-1214", undefined, 300],
 			],
 		);
@@ -92,7 +93,7 @@ describe("model tiers", () => {
 	it("warns once if the account serves a Flex selection at the default rate", async () => {
 		const harness = await start();
 		const models = harness.providers.get(PROVIDER_ID)!.models as Model<"openai-responses">[];
-		const entry = models.find((m) => m.id === "glm-5.3-flex")!;
+		const entry = models.find((m) => m.id === "glm-5.4-flex")!;
 		const model = { ...entry, provider: PROVIDER_ID };
 		const warnings: string[] = [];
 		const ctx = {
@@ -196,61 +197,129 @@ describe("flex wait in the TUI", () => {
 });
 
 describe("message_end cost", () => {
-	it("prices each message by its own response's served tier, not the last stream's", async () => {
+	/** The published prices of `message.model` as a live catalog fetch would record them. */
+	const pricing: CatalogPricing = {
+		input_per_million_usd: RATES.input,
+		output_per_million_usd: RATES.output,
+		cached_input_per_million_usd: RATES.cacheRead,
+		tiers: {
+			flex: {
+				rates: { input_per_million_usd: 0.245, output_per_million_usd: 0.924, cached_input_per_million_usd: 0.021 },
+				off_peak_rates: null,
+			},
+			priority: {
+				rates: { input_per_million_usd: 0.455, output_per_million_usd: 1.716, cached_input_per_million_usd: 0.039 },
+				off_peak_rates: null,
+			},
+		},
+	};
+	/** A published tier rate set as an extension cost shape. */
+	const published = (tier: "flex" | "priority") => {
+		const r = pricing.tiers![tier]!.rates;
+		return { input: r.input_per_million_usd!, output: r.output_per_million_usd!, cacheRead: r.cached_input_per_million_usd!, cacheWrite: 0 };
+	};
+
+	/** Start the extension and load `pricing` for DEFAULT_MODEL as a fetch would. */
+	async function startPriced() {
 		const harness = await start();
-		const ctx = { modelRegistry: registryWith(RATES) };
+		const refreshModels = harness.providers.get(PROVIDER_ID)!.refreshModels as (context: unknown) => Promise<unknown>;
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async () =>
+			new Response(JSON.stringify({ data: [{ id: DEFAULT_MODEL, modality: "text_generation", pricing }] }), { status: 200 })) as typeof fetch;
+		try {
+			await refreshModels(refreshContext().context);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+		return harness;
+	}
+	const costCtx = { modelRegistry: registryWith(RATES) };
+
+	it("prices each message by its own response's served tier, not the last stream's", async () => {
+		const harness = await startPriced();
 		// Two interleaved responses: resp_b runs at default, resp_a at flex.
 		serveTier(harness, "resp_a", "flex");
 		serveTier(harness, "resp_b", "default");
 		serveTier(harness, "resp_a", "flex");
 
 		const pricedB = rewrittenCost(
-			harness.fire("message_end", ctx, {
-				message: assistantMessage({ responseId: "resp_b", piCostTotal: LIST_COST * 0.5 }),
+			harness.fire("message_end", costCtx, {
+				message: assistantMessage({ responseId: "resp_b", piCostTotal: 0 }),
 			}),
 		);
 		// resp_b was served at default: list price, not the other stream's flex.
 		assert.ok(Math.abs((pricedB ?? NaN) - LIST_COST) < 1e-12);
 
 		const pricedA = rewrittenCost(
-			harness.fire("message_end", ctx, {
-				message: assistantMessage({ responseId: "resp_a", piCostTotal: LIST_COST * 0.5 }),
+			harness.fire("message_end", costCtx, {
+				message: assistantMessage({ responseId: "resp_a", piCostTotal: 0 }),
 			}),
 		);
-		assert.ok(Math.abs((pricedA ?? NaN) - LIST_COST * 0.7) < 1e-12);
+		const flex = published("flex");
+		assert.ok(Math.abs((pricedA ?? NaN) - (flex.input + flex.output)) < 1e-12);
 	});
 
-	it("prices a priority-served message at the premium, overriding pi's own tier pricing", async () => {
-		const harness = await start();
-		const ctx = { modelRegistry: registryWith(RATES) };
+	it("prices a priority-served message at the published priority rates, overriding pi's own tier pricing", async () => {
+		const harness = await startPriced();
 		serveTier(harness, "resp_p", "priority");
 		const priced = rewrittenCost(
-			harness.fire("message_end", ctx, {
+			harness.fire("message_end", costCtx, {
 				// pi's adapter prices served priority at OpenAI's 2x.
 				message: assistantMessage({ responseId: "resp_p", piCostTotal: LIST_COST * 2 }),
 			}),
 		);
-		// sference bills priority at 1.3x list.
-		assert.ok(Math.abs((priced ?? NaN) - LIST_COST * 1.3) < 1e-12);
+		const priority = published("priority");
+		assert.ok(Math.abs((priced ?? NaN) - (priority.input + priority.output)) < 1e-12);
 	});
 
 	it("falls back to the last served tier for a message without a response id", async () => {
-		const harness = await start();
-		const ctx = { modelRegistry: registryWith(RATES) };
+		const harness = await startPriced();
 		serveTier(harness, "resp_a", "flex");
 		const priced = rewrittenCost(
-			harness.fire("message_end", ctx, { message: assistantMessage({ piCostTotal: LIST_COST }) }),
+			harness.fire("message_end", costCtx, { message: assistantMessage({ piCostTotal: 0 }) }),
 		);
-		assert.ok(Math.abs((priced ?? NaN) - LIST_COST * 0.7) < 1e-12);
+		const flex = published("flex");
+		assert.ok(Math.abs((priced ?? NaN) - (flex.input + flex.output)) < 1e-12);
 	});
 
 	it("leaves pi's cost alone when it already matches", async () => {
-		const harness = await start();
-		const ctx = { modelRegistry: registryWith(RATES) };
+		const harness = await startPriced();
 		assert.equal(
-			harness.fire("message_end", ctx, { message: assistantMessage({ piCostTotal: LIST_COST }) }),
+			harness.fire("message_end", costCtx, { message: assistantMessage({ piCostTotal: LIST_COST }) }),
 			undefined,
 		);
+	});
+
+	it("never derives a tier's price: without published rates it leaves pi's cost alone", async () => {
+		const harness = await startPriced();
+		// A tier the catalog publishes no rates for is not priced.
+		serveTier(harness, "resp_x", "flex");
+		const registry = { find: () => ({ cost: RATES, samplingParams: { model: "org/unpublished" } }) };
+		const priced = rewrittenCost(
+			harness.fire("message_end", { modelRegistry: registry }, {
+				message: assistantMessage({ responseId: "resp_x", piCostTotal: LIST_COST }),
+			}),
+		);
+		assert.equal(priced, undefined);
+	});
+
+	it("prices at the seed's published rates before the live catalog has landed", async () => {
+		// The seed is a snapshot of the live catalog, so a message sent before
+		// the first fetch is already priced at published tier rates, never at
+		// pi's own tier multipliers (flex 0.5x here).
+		const harness = await start();
+		const models = harness.providers.get(PROVIDER_ID)!.models as Model<"openai-responses">[];
+		const model = models.find((entry) => entry.id === "deepseek-v4.1-flash-1214-flex")!;
+		const ctx = { modelRegistry: { find: () => model } };
+		serveTier(harness, "resp_a", "flex");
+		// 1M input + 1M output at the published flex rates for this model.
+		const expected = 0.245 + 0.924;
+		const priced = rewrittenCost(
+			harness.fire("message_end", ctx, {
+				message: { ...assistantMessage({ responseId: "resp_a", piCostTotal: LIST_COST * 0.5 }), model: model.id },
+			}),
+		);
+		assert.ok(Math.abs((priced ?? NaN) - expected) < 1e-12, `${priced}`);
 	});
 });
 
@@ -270,7 +339,7 @@ describe("refreshModels", () => {
 		globalThis.fetch = originalFetch;
 	});
 
-	it("fetches the catalog with the credential, publishes it, and wires off-peak pricing", async () => {
+	it("fetches the catalog with the credential, publishes it, and prices from the published tier rates", async () => {
 		const harness = await start();
 		const refreshModels = harness.providers.get(PROVIDER_ID)!.refreshModels as (context: unknown) => Promise<unknown>;
 		const offPeak = utcOffPeakNow();
@@ -280,7 +349,21 @@ describe("refreshModels", () => {
 					id: DEFAULT_MODEL,
 					modality: "text_generation",
 					capabilities: { thinking: { supported: false } },
-					pricing: { input_per_million_usd: 0.35, output_per_million_usd: 1.32, off_peak: offPeak },
+					pricing: {
+						input_per_million_usd: 0.35,
+						output_per_million_usd: 1.32,
+						off_peak: offPeak,
+						tiers: {
+							flex: {
+								rates: { input_per_million_usd: 0.245, output_per_million_usd: 0.924 },
+								off_peak_rates: { input_per_million_usd: 0.175, output_per_million_usd: 0.66 },
+							},
+							priority: {
+								rates: { input_per_million_usd: 0.455, output_per_million_usd: 1.716 },
+								off_peak_rates: { input_per_million_usd: 0.2275, output_per_million_usd: 0.858 },
+							},
+						},
+					},
 				},
 				{ id: "org/decisions", modality: "decisions" },
 				{ id: "org/retired", modality: "text_generation", retires_on: "2000-01-01" },
@@ -298,17 +381,44 @@ describe("refreshModels", () => {
 		const persisted = (publications[0] as { persist: { models: unknown[]; checkedAt: number } }).persist;
 		assert.equal(persisted.models.length, 1);
 
-		// Off-peak beats Flex and multiplies with the Priority premium.
-		for (const [tier, factor] of [["default", 0.5], ["flex", 0.5], ["priority", 0.65]] as const) {
+		// "now" is inside the off-peak window, so each tier is priced at exactly
+		// the off-peak rates the catalog published for it (1M input + 1M output).
+		const expected = { default: (0.35 + 1.32) * 0.5, flex: 0.175 + 0.66, priority: 0.2275 + 0.858 };
+		for (const tier of ["default", "flex", "priority"] as const) {
 			const id = tier === "default" ? "deepseek-v4.1-flash-1214" : `deepseek-v4.1-flash-1214-${tier}`;
 			const model = models.find((entry) => entry.id === id);
-			assert.ok(model);
+			assert.ok(model, id);
 			const ctx = { modelRegistry: { find: () => model } };
 			serveTier(harness, "resp", tier);
-			const message = { ...assistantMessage({ piCostTotal: LIST_COST, responseId: "resp" }), model: model.id };
+			const message = { ...assistantMessage({ piCostTotal: 0, responseId: "resp" }), model: model.id };
 			const priced = rewrittenCost(harness.fire("message_end", ctx, { message }));
-			assert.ok(Math.abs((priced ?? NaN) - LIST_COST * factor) < 1e-12);
+			assert.ok(Math.abs((priced ?? NaN) - expected[tier]) < 1e-12, `${tier}: ${priced}`);
 		}
+	});
+
+	it("offers only the tiers the catalog publishes prices for", async () => {
+		const harness = await start();
+		const refreshModels = harness.providers.get(PROVIDER_ID)!.refreshModels as (context: unknown) => Promise<unknown>;
+		stubFetch(200, {
+			data: [
+				{ id: "org/plain", modality: "text_generation", pricing: { input_per_million_usd: 1, output_per_million_usd: 2 } },
+				{
+					id: "org/flex-only",
+					modality: "text_generation",
+					pricing: {
+						input_per_million_usd: 1,
+						output_per_million_usd: 2,
+						tiers: { flex: { rates: { input_per_million_usd: 0.7, output_per_million_usd: 1.4 }, off_peak_rates: null } },
+					},
+				},
+			],
+		});
+		const models = (await refreshModels(refreshContext().context)) as Array<{ id: string }>;
+		assert.deepEqual(models.map((model) => model.id), [
+			"plain",
+			"flex-only",
+			"flex-only-flex",
+		]);
 	});
 
 	it("re-stamps a fresh stored catalog without a fetch", async () => {
@@ -350,6 +460,9 @@ describe("refreshModels", () => {
 		// its compat is re-stamped on a pi with classifier support (see
 		// extension-classifiers.test.ts).
 		assert.equal(models.some((model) => model.type === "classifier"), false);
+		// A stored entry only offers the tiers the catalog published prices for
+		// when it was stored; this one (written by hand) offers none.
+		assert.deepEqual(models.map((model) => model.id), ["chat"]);
 	});
 
 	it("seeds when offline and throws on a failed fetch, keeping the previous catalog", async () => {
@@ -374,11 +487,12 @@ describe("refreshModels", () => {
 		stubFetch(500, {}); // any attempt now would fail the assertions below
 		const stored = {
 			checkedAt: 0,
-			models: [{ id: "x/stored", name: "Stored", input: ["text"], type: "chat" }],
+			models: [{ id: "x/stored", name: "Stored", input: ["text"], type: "chat", serviceTiers: ["flex", "priority"] }],
 		};
 		const { context } = refreshContext({ force: false, stored });
 		const models = (await refreshModels(context)) as Array<{ id: string; provider?: string }>;
 		assert.equal(fetchCalls.length, 0);
+		// The tiers a stored entry offers are the ones published when it was stored.
 		assert.deepEqual(models.map((model) => model.id), ["stored", "stored-flex", "stored-priority"]);
 		assert.equal(models[0]?.provider, PROVIDER_ID);
 
@@ -387,7 +501,8 @@ describe("refreshModels", () => {
 		const forced = refreshContext({ force: true, stored });
 		const fresh = (await refreshModels(forced.context)) as Array<{ id: string }>;
 		assert.equal(fetchCalls.length, 1);
-		assert.deepEqual(fresh.map((model) => model.id), ["fresh", "fresh-flex", "fresh-priority"]);
+		// No published tier prices on the fresh entry: no tier variants.
+		assert.deepEqual(fresh.map((model) => model.id), ["fresh"]);
 	});
 });
 

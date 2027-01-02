@@ -8,7 +8,7 @@
 import { Model, Provider } from "@opencode/plugin";
 
 import { DECISION_PACKAGE, DEFAULT_MODEL, MAX_OUTPUT_TOKENS, PROVIDER_ID } from "./config.ts";
-import { priceFactor, scaleRates } from "./pricing.ts";
+import { ratesFor, type Rates, scaleRates } from "./pricing.ts";
 
 export interface OffPeak {
 	/** "HH:MM" local to `timezone`; the window may wrap midnight. */
@@ -16,6 +16,30 @@ export interface OffPeak {
 	end: string;
 	timezone: string;
 	price_factor: number;
+}
+
+/** Per-1M-token USD rates as the catalog publishes them. */
+export interface PublishedRates {
+	input_per_million_usd?: number;
+	output_per_million_usd?: number;
+	cached_input_per_million_usd?: number | null;
+}
+
+/** One service tier's complete prices: the catalog already applied every multiplier. */
+export interface TierPrices {
+	/** Rates for a request arriving outside the model's off-peak window. */
+	rates: PublishedRates;
+	/** Rates for one arriving inside it; null when the tier is not discounted off-peak. */
+	off_peak_rates: PublishedRates | null;
+}
+
+export interface CatalogPricing {
+	input_per_million_usd?: number | null;
+	output_per_million_usd?: number | null;
+	cached_input_per_million_usd?: number | null;
+	off_peak?: OffPeak | null;
+	/** Prices by service tier; a tier the model is not sold on is absent. */
+	tiers?: { flex?: TierPrices | null; priority?: TierPrices | null } | null;
 }
 
 /** One entry of the `GET /v1/models` response (the fields this plugin reads). */
@@ -32,12 +56,7 @@ export interface SferenceCatalogModel {
 		image_input?: { supported?: boolean };
 		thinking?: { supported?: boolean };
 	};
-	pricing?: {
-		input_per_million_usd?: number | null;
-		output_per_million_usd?: number | null;
-		cached_input_per_million_usd?: number | null;
-		off_peak?: OffPeak | null;
-	};
+	pricing?: CatalogPricing;
 	/** ISO date the model is retired; retired models are skipped. */
 	retires_on?: string | null;
 }
@@ -86,24 +105,20 @@ export function shortId(id: string): string {
 	return id.slice(id.lastIndexOf("/") + 1).toLowerCase();
 }
 
-function toCost(entry: SferenceCatalogModel, factor: number): Model.Cost {
-	const pricing = entry.pricing ?? {};
-	const isDecision = entry.modality === "decisions";
-	const scaled = scaleRates(
-		{
-			input: pricing.input_per_million_usd ?? 0,
-			output: isDecision ? 0 : (pricing.output_per_million_usd ?? 0),
-			cacheRead: isDecision ? 0 : (pricing.cached_input_per_million_usd ?? 0),
-			cacheWrite: 0,
-		},
-		factor,
-	);
+/** The tiers a chat model is sold on, as the catalog publishes prices for them. */
+export function publishedTiers(entry: SferenceCatalogModel): Array<"flex" | "priority"> {
+	const tiers = entry.pricing?.tiers;
+	return (["flex", "priority"] as const).filter((tier) => Boolean(tiers?.[tier]?.rates));
+}
+
+function toCost(rates: Rates | undefined): Model.Cost {
+	const cost = rates ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	return {
-		input: scaled.input as Model.Cost["input"],
-		output: scaled.output as Model.Cost["output"],
+		input: cost.input as Model.Cost["input"],
+		output: cost.output as Model.Cost["output"],
 		cache: {
-			read: scaled.cacheRead as Model.Cost["cache"]["read"],
-			write: scaled.cacheWrite as Model.Cost["cache"]["write"],
+			read: cost.cacheRead as Model.Cost["cache"]["read"],
+			write: cost.cacheWrite as Model.Cost["cache"]["write"],
 		},
 	};
 }
@@ -163,7 +178,7 @@ export function fromCatalog(
 				output: ["text"],
 			},
 			variants: [],
-			cost: [toCost(entry, 1)],
+			cost: [toCost(ratesFor(entry.pricing, "default", now, true))],
 			limit: {
 				context: contextWindow,
 				output: Math.min(entry.max_output_tokens ?? MAX_OUTPUT_TOKENS, contextWindow),
@@ -172,11 +187,6 @@ export function fromCatalog(
 	}
 
 	const id = Model.ID.make(options.pickerId ?? entry.id);
-	const factor = priceFactor({
-		servedTier: "default",
-		offPeak: entry.pricing?.off_peak,
-		requestedAt: now,
-	});
 	return {
 		...Model.Info.default(SFERENCE_PROVIDER_ID, id),
 		id,
@@ -190,7 +200,7 @@ export function fromCatalog(
 			output: ["text"],
 		},
 		variants: thinkingVariants(entry),
-		cost: [toCost(entry, factor)],
+		cost: [toCost(ratesFor(entry.pricing, "default", now))],
 		limit: {
 			context: contextWindow,
 			output: Math.min(entry.max_output_tokens ?? MAX_OUTPUT_TOKENS, contextWindow),
@@ -232,14 +242,10 @@ export function catalogModels(
 
 	for (const { entry, model } of baseModels) {
 		if (model.type === "decision") continue;
-		for (const tier of ["flex", "priority"] as const) {
+		// Only tiers the catalog publishes prices for; the others are not for sale.
+		for (const tier of publishedTiers(entry)) {
 			const id = `${model.id}-${tier}`;
 			if (taken.has(id)) continue;
-			const factor = priceFactor({
-				servedTier: tier,
-				offPeak: entry.pricing?.off_peak,
-				requestedAt: now,
-			});
 			variants.push({
 				...model,
 				id: Model.ID.make(id),
@@ -249,7 +255,7 @@ export function catalogModels(
 				...(tier === "flex"
 					? { settings: { ...model.settings, timeout: false, headerTimeout: false, chunkTimeout: false } }
 					: {}),
-				cost: [toCost(entry, factor)],
+				cost: [toCost(ratesFor(entry.pricing, tier, now))],
 				experimental: {
 					...model.experimental,
 					speed: {
@@ -265,45 +271,176 @@ export function catalogModels(
 	return [...baseModels.map(({ model }) => model), ...variants];
 }
 
-/** Seed catalog before the first live `/v1/models` fetch completes. */
-export function seedEntries(): SferenceCatalogModel[] {
-	const deepseek = {
-		input_per_million_usd: 0.35,
-		output_per_million_usd: 1.32,
-		cached_input_per_million_usd: 0.03,
+/**
+ * A snapshot of `GET /v1/models` taken on 2027-01-02, trimmed to the fields
+ * `fromCatalog` reads and to the entries `usableEntries` keeps (no aliases or
+ * retired models). Before the first live fetch it makes the public models, and
+ * the tiers the catalog sells them on, pickable at their published prices; a
+ * fetch replaces it. To refresh it, paste a live payload's usable entries.
+ */
+/** Published prices of the GLM 5.3 Flash in the snapshot: list, off-peak window, flex and priority. */
+const glmFlashPricing: SferenceCatalogModel["pricing"] = {
+		cached_input_per_million_usd: 0.07,
+		input_per_million_usd: 0.2,
+		off_peak: {
+			end: "06:00",
+			price_factor: 0.5,
+			start: "22:00",
+			timezone: "Europe/Berlin"
+		},
+		output_per_million_usd: 0.6,
+		tiers: {
+			flex: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.035,
+					input_per_million_usd: 0.1,
+					output_per_million_usd: 0.3
+				},
+				rates: {
+					cached_input_per_million_usd: 0.049,
+					input_per_million_usd: 0.14,
+					output_per_million_usd: 0.42
+				}
+			},
+			priority: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.0455,
+					input_per_million_usd: 0.13,
+					output_per_million_usd: 0.39
+				},
+				rates: {
+					cached_input_per_million_usd: 0.091,
+					input_per_million_usd: 0.26,
+					output_per_million_usd: 0.78
+				}
+			}
+		}
 	};
+
+/** Published prices of the GLM 5.4 in the snapshot: list, off-peak window, flex and priority. */
+const glmPricing: SferenceCatalogModel["pricing"] = {
+		cached_input_per_million_usd: 0.26,
+		input_per_million_usd: 1.2,
+		off_peak: {
+			end: "06:00",
+			price_factor: 0.5,
+			start: "22:00",
+			timezone: "Europe/Berlin"
+		},
+		output_per_million_usd: 4.2,
+		tiers: {
+			flex: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.13,
+					input_per_million_usd: 0.6,
+					output_per_million_usd: 2.1
+				},
+				rates: {
+					cached_input_per_million_usd: 0.182,
+					input_per_million_usd: 0.84,
+					output_per_million_usd: 2.94
+				}
+			},
+			priority: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.169,
+					input_per_million_usd: 0.78,
+					output_per_million_usd: 2.73
+				},
+				rates: {
+					cached_input_per_million_usd: 0.338,
+					input_per_million_usd: 1.56,
+					output_per_million_usd: 5.46
+				}
+			}
+		}
+	};
+
+/** Published prices of the DeepSeek V4.1 Flash models in the snapshot: list, off-peak window, flex and priority. */
+const deepseekPricing: SferenceCatalogModel["pricing"] = {
+		cached_input_per_million_usd: 0.03,
+		input_per_million_usd: 0.35,
+		off_peak: {
+			end: "06:00",
+			price_factor: 0.5,
+			start: "22:00",
+			timezone: "Europe/Berlin"
+		},
+		output_per_million_usd: 1.32,
+		tiers: {
+			flex: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.015,
+					input_per_million_usd: 0.175,
+					output_per_million_usd: 0.66
+				},
+				rates: {
+					cached_input_per_million_usd: 0.021,
+					input_per_million_usd: 0.245,
+					output_per_million_usd: 0.924
+				}
+			},
+			priority: {
+				off_peak_rates: {
+					cached_input_per_million_usd: 0.0195,
+					input_per_million_usd: 0.2275,
+					output_per_million_usd: 0.858
+				},
+				rates: {
+					cached_input_per_million_usd: 0.039,
+					input_per_million_usd: 0.455,
+					output_per_million_usd: 1.716
+				}
+			}
+		}
+	};
+
+export function seedEntries(): SferenceCatalogModel[] {
 	return [
 		{
-			id: DEFAULT_MODEL,
+			id: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
 			display_name: "DeepSeek V4.1 Flash (1214)",
 			modality: "text_generation",
+			alias_of: null,
 			context_tokens: 1048576,
 			capabilities: { image_input: { supported: true }, thinking: { supported: true } },
-			pricing: deepseek,
-		},
-		{
-			id: "zai-org/GLM-5.3",
-			display_name: "GLM 5.3",
-			modality: "text_generation",
-			context_tokens: 1048576,
-			capabilities: { image_input: { supported: false }, thinking: { supported: true } },
-			pricing: {
-				input_per_million_usd: 1.2,
-				output_per_million_usd: 4.2,
-				cached_input_per_million_usd: 0.26,
-			},
+			pricing: deepseekPricing,
 		},
 		{
 			id: "zai-org/GLM-5.3-Flash",
 			display_name: "GLM 5.3 Flash",
 			modality: "text_generation",
+			alias_of: null,
 			context_tokens: 1048576,
 			capabilities: { image_input: { supported: true }, thinking: { supported: true } },
-			pricing: {
-				input_per_million_usd: 0.2,
-				output_per_million_usd: 0.6,
-				cached_input_per_million_usd: 0.07,
-			},
+			pricing: glmFlashPricing,
+		},
+		{
+			id: "zai-org/GLM-5.4",
+			display_name: "GLM 5.4",
+			modality: "text_generation",
+			alias_of: null,
+			context_tokens: 1048576,
+			capabilities: { image_input: { supported: true }, thinking: { supported: true } },
+			pricing: glmPricing,
+		},
+		{
+			id: "Cloudflare/clef",
+			display_name: "Clef 27B",
+			modality: "decisions",
+			alias_of: null,
+			context_tokens: 65536,
+			capabilities: { image_input: { supported: true }, thinking: { supported: false } },
+			pricing: { input_per_million_usd: 0.24, output_per_million_usd: 0, cached_input_per_million_usd: null },
+		},
+		{
+			id: "baselabs/mammoth-1",
+			display_name: "Mammoth 1 27B",
+			modality: "decisions",
+			alias_of: null,
+			context_tokens: 16384,
+			capabilities: { image_input: { supported: true }, thinking: { supported: false } },
+			pricing: { input_per_million_usd: 0.1, output_per_million_usd: 0, cached_input_per_million_usd: null },
 		},
 	];
 }

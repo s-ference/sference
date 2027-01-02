@@ -176,7 +176,19 @@ describe("@sference/opencode plugin", () => {
 			return new Response(
 				JSON.stringify({
 					data: [
-						{ id: "zai-org/GLM-5.3", modality: "text_generation", capabilities: { thinking: { supported: true } } },
+						{
+							id: "zai-org/GLM-5.3",
+							modality: "text_generation",
+							capabilities: { thinking: { supported: true } },
+							pricing: {
+								input_per_million_usd: 1.2,
+								output_per_million_usd: 4.2,
+								tiers: {
+									flex: { rates: { input_per_million_usd: 0.84, output_per_million_usd: 2.94 }, off_peak_rates: null },
+									priority: { rates: { input_per_million_usd: 1.56, output_per_million_usd: 5.46 }, off_peak_rates: null },
+								},
+							},
+						},
 						{ id: "Cloudflare/clef", modality: "decisions", capabilities: { image_input: { supported: true } } },
 						{ id: "x/retired", modality: "text_generation", retires_on: "2000-01-01" },
 					],

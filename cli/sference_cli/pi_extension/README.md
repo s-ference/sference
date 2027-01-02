@@ -25,7 +25,7 @@ If you use the [sference CLI](https://pypi.org/project/sference-cli/), none of t
 - **System One decision models** (`sference/Cloudflare/clef` and friends) registered as classifiers, so pi's `codemode` `models.classify()` answers structured decisions with them.
 - **Service tiers in `/model`** (pi 1.9+) — pick the plain chat model for realtime, `-flex` for discounted tokens, or `-priority` for faster scheduling at a premium. Priority requires organization access.
 - **`/sference-refresh`** — re-fetch the catalog on demand.
-- **Cost accounting that matches the bill**: flex discounts, priority premiums and off-peak windows are applied to the usage pi reports, including for interleaved streams.
+- **Cost accounting that matches the bill**: each message is priced at the per-tier rates `GET /v1/models` publishes for its model (off-peak rates inside the off-peak window), applied to the usage pi reports, including for interleaved streams. Nothing is derived: a tier the catalog publishes no prices for is neither offered nor priced.
 
 ## Upgrading to 0.13
 

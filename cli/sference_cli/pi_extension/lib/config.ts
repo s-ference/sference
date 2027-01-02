@@ -8,11 +8,6 @@ function positiveIntFromEnv(name: string, fallback: number): number {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function positiveFloatFromEnv(name: string, fallback: number): number {
-	const parsed = Number.parseFloat(process.env[name] ?? "");
-	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-}
-
 /**
  * `SFERENCE_BASE_URL` follows the CLI's convention (the API origin), but a
  * value that already ends in `/v1` is accepted too.
@@ -53,27 +48,6 @@ export function queueWaitForTier(tier: unknown): number | undefined {
  * the window with the real prompt length, which pi can only estimate.
  */
 export const MAX_OUTPUT_TOKENS = 32768;
-
-/**
- * Flex bills every token component at this factor of list price: the
- * catalog-wide default, which every live model uses today.
- * TODO: read it from /v1/models, or use the billed cost, once the API exposes
- * either (s-ference/sference-platform#1381); a per-model or per-user override
- * makes this constant wrong.
- */
-export const FLEX_PRICE_FACTOR = positiveFloatFromEnv("SFERENCE_FLEX_PRICE_FACTOR", 0.7);
-
-/**
- * Priority bills every token component at this factor of list price (a
- * premium, for being scheduled ahead of default traffic): the platform's
- * DEFAULT_PRIORITY_PRICE_FACTOR, applied when no per-user or per-model
- * override exists. The tier is org-gated: an account without it gets a 400,
- * not a silent downgrade.
- * TODO: read it from /v1/models, or use the billed cost, once the API exposes
- * either (s-ference/sference-platform#1381); a per-model or per-user override
- * makes this constant wrong.
- */
-export const PRIORITY_PRICE_FACTOR = positiveFloatFromEnv("SFERENCE_PRIORITY_PRICE_FACTOR", 1.3);
 
 /** Re-check /v1/models at most this often within one process (pi's built-in catalogs use the same). */
 export const REFRESH_INTERVAL_MS = 4 * 60 * 60 * 1000;

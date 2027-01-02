@@ -26,7 +26,15 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { loginWithDeviceFlow, refreshDeviceGrant } from "./lib/auth.ts";
-import { fromCatalog, matchesPickerId, type OffPeak, pickerModels, seedModels, usableEntries } from "./lib/catalog.ts";
+import {
+	fromCatalog,
+	matchesPickerId,
+	type CatalogPricing,
+	pickerModels,
+	seedEntries,
+	seedModels,
+	usableEntries,
+} from "./lib/catalog.ts";
 import {
 	BASE_URL,
 	CATALOG_TIMEOUT_S,
@@ -36,7 +44,7 @@ import {
 	REFRESH_INTERVAL_MS,
 	queueWaitForTier,
 } from "./lib/config.ts";
-import { costFor, priceFactor, publishedTierRates, ratesFrom, type TierPricing } from "./lib/pricing.ts";
+import { costFor, ratesFor } from "./lib/pricing.ts";
 import { respectRetryAfter } from "./lib/retry-after.ts";
 
 type RefreshContext = Parameters<NonNullable<ProviderConfig["refreshModels"]>>[0];
@@ -103,11 +111,12 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 	let lastFetchFailedAt: number | undefined;
 	let warnedUnauthorized = false;
 	let warnedFlexDowngrade = false;
-	// Off-peak windows come from the live catalog only (pi's persisted models
-	// keep pi's own fields). session_start fetches it in the background; until
-	// that lands, cost stays at list price, the safe direction.
-	const offPeakById = new Map<string, OffPeak>();
-	const tierRatesById = new Map<string, TierPricing>();
+	// Published prices, including off-peak windows and tier rates. pi's persisted
+	// models keep pi's own fields, so they cannot carry them; a live fetch fills
+	// this map, and the seed (a snapshot of the same catalog) primes it so a
+	// message sent before the first fetch is priced at published rates too,
+	// never at pi's own tier multipliers.
+	const pricingById = new Map<string, CatalogPricing>(seedEntries().map((entry) => [entry.id, entry.pricing as CatalogPricing]));
 
 	const keepUsable = (models: ProviderModelConfig[]) =>
 		systemOne ? models : models.filter((model) => model.type !== "classifier");
@@ -161,11 +170,9 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 				throw new Error(`sference: GET /v1/models failed: ${response.status} ${response.statusText}`);
 			}
 			const entries = usableEntries((await response.json()) as { data?: unknown });
-			offPeakById.clear();
-			tierRatesById.clear();
+			pricingById.clear();
 			for (const entry of entries) {
-				if (entry.pricing?.off_peak) offPeakById.set(entry.id, entry.pricing.off_peak);
-				if (entry.pricing?.tiers) tierRatesById.set(entry.id, entry.pricing.tiers);
+				if (entry.pricing) pricingById.set(entry.id, entry.pricing);
 			}
 			const models = keepUsable(entries.map((entry) => restamp(fromCatalog(entry))));
 			fetchedThisProcess = true;
@@ -326,25 +333,13 @@ export default async function sferenceProvider(pi: ExtensionAPI): Promise<void> 
 				"warning",
 			);
 		}
-		// The catalog is keyed by API id; a picker id may differ via samplingParams.model.
-		const catalogId = typeof apiId === "string" ? apiId : message.model;
-		const published = publishedTierRates(
-			tierRatesById.get(catalogId),
-			servedTier,
-			offPeakById.get(catalogId),
-			message.timestamp,
-		);
-		const cost = published
-			? costFor(message.usage, { ...model.cost, ...ratesFrom(published) }, 1)
-			: costFor(
-					message.usage,
-					model.cost,
-					priceFactor({
-						servedTier,
-						offPeak: offPeakById.get(catalogId),
-						requestedAt: message.timestamp,
-					}),
-				);
+		// Price at the rates the live catalog publishes for the served tier; with
+		// none on record (no fetch yet, or a tier the model is not sold on) pi's
+		// own figure stands rather than a guess.
+		const pricing = pricingById.get(typeof apiId === "string" ? apiId : message.model);
+		const rates = pricing && ratesFor(pricing, servedTier, message.timestamp);
+		if (!rates) return;
+		const cost = costFor(message.usage, rates);
 		if (Math.abs(cost.total - message.usage.cost.total) < 1e-12) return;
 		return { message: { ...message, usage: { ...message.usage, cost } } };
 	});

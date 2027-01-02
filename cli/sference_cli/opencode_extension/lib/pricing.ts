@@ -1,18 +1,20 @@
 /**
- * Pricing helpers for sference tiers and off-peak windows.
+ * Pricing helpers for sference's published service-tier prices.
  *
- * sference bills:
- *   - flex at `FLEX_PRICE_FACTOR` (0.7x) of list price;
- *   - priority at `PRIORITY_PRICE_FACTOR` (1.3x), a premium for being
- *     scheduled ahead of default traffic;
- *   - off-peak at the catalog's `off_peak.price_factor` for requests that
- *     arrive inside the window;
- *   - flex and off-peak do not stack: the lower factor wins. Priority is a
- *     premium, not a discount, so it multiplies with the off-peak factor.
+ * `GET /v1/models` publishes each tier's prices as a complete per-1M-token
+ * USD rate set, with every multiplier already applied:
+ *   - `tiers.<tier>.rates` for a request arriving outside the model's
+ *     off-peak window;
+ *   - `tiers.<tier>.off_peak_rates` for one arriving inside it (flex takes
+ *     the lower of its own discount and the off-peak one, priority applies
+ *     its premium to the discounted rates);
+ *   - the top-level rates for the default tier, discounted by the window's
+ *     `price_factor` inside it.
+ * Nothing is derived: a model without published prices for a tier is not
+ * sold on it, and the picker offers no such variant.
  */
 
-import type { OffPeak } from "./catalog.ts";
-import { FLEX_PRICE_FACTOR, PRIORITY_PRICE_FACTOR } from "./config.ts";
+import type { CatalogPricing, OffPeak, PublishedRates, TierPrices } from "./catalog.ts";
 
 export interface Rates {
 	input: number;
@@ -23,8 +25,7 @@ export interface Rates {
 
 function minutesOfDay(hhmm: string): number | undefined {
 	const match = /^(\d{1,2}):(\d{2})$/u.exec(hhmm.trim());
-	if (!match) return undefined;
-	return Number(match[1]) * 60 + Number(match[2]);
+	return match ? Number(match[1]) * 60 + Number(match[2]) : undefined;
 }
 
 /** Whether `at` falls in the off-peak window, evaluated in the window's own timezone. */
@@ -41,7 +42,7 @@ export function inOffPeakWindow(offPeak: OffPeak, at: number): boolean {
 			hourCycle: "h23",
 		}).formatToParts(new Date(at));
 	} catch {
-		return false; // unknown timezone: bill at list price rather than guess
+		return false; // unknown timezone: price at the published non-off-peak rates rather than guess
 	}
 	const hour = Number(parts.find((part) => part.type === "hour")?.value);
 	const minute = Number(parts.find((part) => part.type === "minute")?.value);
@@ -50,32 +51,18 @@ export function inOffPeakWindow(offPeak: OffPeak, at: number): boolean {
 	return start < end ? now >= start && now < end : now >= start || now < end;
 }
 
-/**
- * The multiplier sference applies to list price for a given tier and arrival time.
- */
-export function priceFactor(options: {
-	servedTier?: string;
-	offPeak?: OffPeak | null;
-	requestedAt: number;
-	flexFactor?: number;
-	priorityFactor?: number;
-}): number {
-	const tier =
-		options.servedTier === "flex"
-			? (options.flexFactor ?? FLEX_PRICE_FACTOR)
-			: options.servedTier === "priority"
-				? (options.priorityFactor ?? PRIORITY_PRICE_FACTOR)
-				: 1;
-	const offPeakFactor =
-		options.offPeak &&
-		options.offPeak.price_factor > 0 &&
-		options.offPeak.price_factor < 1 &&
-		inOffPeakWindow(options.offPeak, options.requestedAt)
-			? options.offPeak.price_factor
-			: 1;
-	// Flex and off-peak are both discounts: the lower one wins. Priority is a
-	// premium, so it multiplies with the off-peak discount instead.
-	return options.servedTier === "priority" ? tier * offPeakFactor : Math.min(tier, offPeakFactor);
+function fromPublished(rates: PublishedRates | null | undefined, output = true): Rates | undefined {
+	if (!rates || rates.input_per_million_usd === undefined || rates.output_per_million_usd === undefined) {
+		return undefined;
+	}
+	return {
+		input: rates.input_per_million_usd,
+		output: output ? rates.output_per_million_usd : 0,
+		// A published set may omit the cached-input rate; cached reads are then
+		// billed at the input rate.
+		cacheRead: output ? (rates.cached_input_per_million_usd ?? rates.input_per_million_usd) : 0,
+		cacheWrite: 0,
+	};
 }
 
 /** Scale per-million-token rates by `factor`. */
@@ -86,4 +73,41 @@ export function scaleRates(rates: Rates, factor: number): Rates {
 		cacheRead: rates.cacheRead * factor,
 		cacheWrite: rates.cacheWrite * factor,
 	};
+}
+
+/**
+ * The published per-million-token rates for a request on `tier` that arrived
+ * at `requestedAt` (the server prices by arrival time), or undefined when the
+ * catalog publishes no prices for that tier on this model. Decision models
+ * bill input tokens only.
+ */
+export function ratesFor(
+	pricing: CatalogPricing | undefined,
+	tier: "default" | "flex" | "priority",
+	requestedAt: number,
+	isDecision = false,
+): Rates | undefined {
+	const base = fromPublished(
+		{
+			input_per_million_usd: pricing?.input_per_million_usd ?? undefined,
+			output_per_million_usd: pricing?.output_per_million_usd ?? undefined,
+			cached_input_per_million_usd: pricing?.cached_input_per_million_usd,
+		},
+		!isDecision,
+	);
+	if (!base) return undefined;
+	if (tier === "default") {
+		const offPeak = pricing?.off_peak;
+		const inWindow = offPeak && inOffPeakWindow(offPeak, requestedAt);
+		// The window's factor is a discount; one that is not leaves list price alone.
+		const factor = inWindow && offPeak.price_factor > 0 && offPeak.price_factor < 1 ? offPeak.price_factor : 1;
+		return scaleRates(base, factor);
+	}
+	const tierPrices: TierPrices | null | undefined = pricing?.tiers?.[tier];
+	if (!tierPrices) return undefined;
+	const offPeak = pricing?.off_peak;
+	if (offPeak && inOffPeakWindow(offPeak, requestedAt) && tierPrices.off_peak_rates) {
+		return fromPublished(tierPrices.off_peak_rates, !isDecision);
+	}
+	return fromPublished(tierPrices.rates, !isDecision);
 }
